@@ -1,2 +1,2 @@
-# gcp-new-bucket
-tf code to create gcp repo
+# gcp-bucket
+tf code to spin gcp bucket
