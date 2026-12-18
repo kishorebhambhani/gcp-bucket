@@ -9,7 +9,7 @@ terraform {
   }
 
   backend "gcs" {
-    bucket = "tf-learning-123456-tfstate"   # <-- your STATE_BUCKET
+    bucket = "tf-learning-bucket-518122-tfstate"   # <-- your STATE_BUCKET
     prefix = "terraform/state"
   }
 }
