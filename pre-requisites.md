@@ -1,13 +1,11 @@
 # Prerequisites for the GCP Bootstrap Workflow
 
-This document lists only what must exist before you run [.github/workflows/bootstrap.yml](.github/workflows/bootstrap.yml). Implementation details, resource names, IAM requirements, and verification are in [README.md](README.md).
+This document lists what must exist before you run [.github/workflows/bootstrap.yml](.github/workflows/bootstrap.yml) and what to configure afterward.
 
 ## Checklist
 
 - [ ] You have a Google account and can sign in to the GCP Console.
-- [ ] A billing account exists and you can link it to projects.
-- [ ] The target GCP project exists.
-- [ ] Billing is enabled for the target project.
+- [ ] The target GCP project already exists and has billing enabled.
 - [ ] You know the GCP project ID.
 - [ ] A dedicated GitHub bootstrap service account exists in the project.
 - [ ] The bootstrap service account has the required GCP IAM roles.
@@ -15,28 +13,15 @@ This document lists only what must exist before you run [.github/workflows/boots
 - [ ] The `GCP_WIF_PROVIDER` and `GCP_BOOTSTRAP_SERVICE_ACCOUNT` Actions variables are set.
 - [ ] The repository is pushed to `main`, so the workflow can be dispatched.
 
-## Google Account, Billing, and Sign-In
+## Google Account and GCP Access
 
-Sign in to the [Google Cloud Console](https://console.cloud.google.com/) with a Google account that can create or administer projects. The account can be a personal Google Account or a Google Workspace account supplied by your organization.
+Sign in to the [Google Cloud Console](https://console.cloud.google.com/) with a Google account that can administer the existing project and grant the IAM roles needed for bootstrap. The account can be a personal Google Account or a Google Workspace account supplied by your organization.
 
-If you do not already have a Google account:
-
-1. Open [Create a Google Account](https://accounts.google.com/signup).
-2. Enter the required account information and complete verification.
-3. Open the [Google Cloud Console](https://console.cloud.google.com/) and sign in.
-4. Accept the Google Cloud terms when prompted.
-
-Set up a Google Cloud billing account when prompted or from **Billing > Account management**. A billing account is shared with projects; not every GCP project must have billing enabled. Only projects that create chargeable resources need a billing account linked.
-
-The account must have permission to enable billing and grant the IAM roles needed for bootstrap. Organization-managed accounts may require administrator approval.
-
-The workflow does not create a Google account.
+The target project must already exist and have a billing account linked. The workflow enables the Cloud Billing API and verifies billing status, but does not create the project or link a billing account. Organization-managed accounts may require administrator approval for project IAM changes.
 
 ## GCP Project
 
-Create the project and link a billing account before running the workflow. The workflow does not create the GCP project or enable billing for it.
-
-No manual API-enablement step is needed for Cloud Billing. The bootstrap workflow runs this command automatically before checking the project's billing status:
+Use the existing project's ID when dispatching the bootstrap workflow. No manual API-enablement step is needed for Cloud Billing. The workflow enables the API before checking that billing is active:
 
 ```bash
 gcloud services enable cloudbilling.googleapis.com --project="<project-id>"
@@ -52,13 +37,10 @@ gcloud billing projects describe "<project-id>"
 
 The result must contain `billingEnabled: true`.
 
-![Create New Project](image-1.png)
-![Fill New Project Details](image.png)
-
 ## Get Project ID
 
-- Go to 'MY Fisrt Project' and select your project created in earlier step to see project ID. If project not visible, refresh the browser.
-- CLick on the project to see projectID and copy the ID. it will be used in later steps.
+- In the Google Cloud Console, select the existing project.
+- Copy its **Project ID** (not the project name); this ID is used when dispatching the bootstrap workflow.
 
 ![ProjectID](image-2.png)
 
@@ -184,6 +166,27 @@ Open **Actions > bootstrap**, select `main`, and provide:
 - **project_id:** existing GCP project ID
 - **region:** state-bucket region, such as `europe-west2`
 
-After the workflow succeeds, follow the post-bootstrap configuration in [README.md](README.md#bootstrap-workflow).
+## After Bootstrap: Configure the Terraform Workflow
+
+The bootstrap workflow prepares infrastructure for Terraform; it does **not** create the demo bucket. When bootstrap succeeds, its workflow summary reports the state bucket, Terraform service account, and Workload Identity provider.
+
+Bootstrap creates or enables:
+
+- The Cloud Storage, IAM, IAM Credentials, STS, Cloud Resource Manager, and Cloud Billing APIs.
+- The `<project-id>-tfstate` bucket, with versioning, uniform bucket-level access, and public access prevention.
+- The `github-terraform@<project-id>.iam.gserviceaccount.com` service account, its project storage role, and the binding that lets this GitHub repository impersonate it.
+
+The final **Print Terraform configuration** step shows the exact backend bucket and variable values used by the Terraform workflow. Configure these two places:
+
+1. In [`backend.tf`](backend.tf), replace the current `bucket` value with the exact state bucket name from the summary (for example, `<project-id>-tfstate`). Keep the existing `prefix` unless you intend to change where Terraform state is stored.
+2. In the GitHub repository, open **Settings > Secrets and variables > Actions > Variables**. The shared WIF provider is already configured for bootstrap and is reused by Terraform. Verify the Terraform project ID matches the project supplied to bootstrap, then set or update `GCP_SERVICE_ACCOUNT` to the Terraform service account printed in the summary:
+
+   | Variable | Value |
+   | --- | --- |
+   | `GCP_SERVICE_ACCOUNT` | The Terraform service account from the summary |
+
+You do **not** need to edit [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml). It already reads `GCP_WIF_PROVIDER` and `GCP_SERVICE_ACCOUNT` for authentication and passes `GCP_PROJECT_ID` to Terraform as `TF_VAR_project_id`.
+
+Once configured, `terraform.yml` can initialize its remote state and authenticate to GCP. Its Terraform apply creates the `<project-id>-demo-bucket`. For the full workflow details, see [README.md](README.md#bootstrap-workflow).
 
 When you have finished the lab, follow the [GCP lab cleanup guide](cleanup.md) to remove the resources created during setup and by the workflows.

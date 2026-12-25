@@ -38,6 +38,7 @@ jobs:
           project_id: ${{ inputs.project_id }}
 
       - name: Provision GCP prerequisites
+        id: provision
         env:
           PROJECT_ID: ${{ inputs.project_id }}
           REGION: ${{ inputs.region }}
@@ -129,13 +130,30 @@ jobs:
             --quiet
 
           {
-            echo "## GCP prerequisites provisioned"
+            echo "state_bucket=${state_bucket}"
+            echo "service_account_email=${service_account_email}"
+            echo "provider_name=${provider_name}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Print Terraform configuration
+        env:
+          PROJECT_ID: ${{ inputs.project_id }}
+          STATE_BUCKET: ${{ steps.provision.outputs.state_bucket }}
+          SERVICE_ACCOUNT_EMAIL: ${{ steps.provision.outputs.service_account_email }}
+          PROVIDER_NAME: ${{ steps.provision.outputs.provider_name }}
+        shell: bash
+        run: |
+          {
+            echo "## Terraform workflow configuration"
             echo
-            echo "- Project: \`${PROJECT_ID}\`"
-            echo "- State bucket: \`gs://${state_bucket}\`"
-            echo "- Service account: \`${service_account_email}\`"
-            echo "- WIF provider: \`${provider_name}\`"
-            echo "- GitHub repository: \`${GITHUB_REPOSITORY}\`"
+            echo "Use these values for the Terraform workflow:"
             echo
-            echo "Set the Terraform backend bucket in \`backend.tf\` to \`${state_bucket}\`, then set the repository Actions variables \`GCP_PROJECT_ID\`, \`GCP_WIF_PROVIDER\`, and \`GCP_SERVICE_ACCOUNT\` to the values above."
+            echo "| Configuration | Value |"
+            echo "| --- | --- |"
+            echo "| \`backend.tf\` \`bucket\` | \`${STATE_BUCKET}\` |"
+            echo "| Actions variable \`GCP_PROJECT_ID\` | \`${PROJECT_ID}\` |"
+            echo "| Actions variable \`GCP_WIF_PROVIDER\` | \`${PROVIDER_NAME}\` |"
+            echo "| Actions variable \`GCP_SERVICE_ACCOUNT\` | \`${SERVICE_ACCOUNT_EMAIL}\` |"
+            echo
+            echo "The shared WIF provider is already configured for bootstrap. Verify that the Terraform project ID matches the project supplied to this run, then set or update \`GCP_SERVICE_ACCOUNT\` to the value above. The checked-in \`.github/workflows/terraform.yml\` already consumes these settings; no workflow-file edit is needed."
           } >> "$GITHUB_STEP_SUMMARY"

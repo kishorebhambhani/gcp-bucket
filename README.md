@@ -2,7 +2,7 @@
 
 This repository uses Terraform to create a versioned Google Cloud Storage bucket with public access prevented. Both the main GitHub Actions pipeline and the manual bootstrap workflow authenticate using Workload Identity Federation, without stored service-account keys.
 
-> **Before the main Terraform pipeline can run:** create a GCP project with billing enabled, configure the restricted bootstrap identity, and run the manual [bootstrap workflow](.github/workflows/bootstrap.yml). Then set the backend bucket and GitHub Actions variables as described in [pre-requisites.md](pre-requisites.md).
+> **Before the main Terraform pipeline can run:** use an existing GCP project with billing enabled, configure the restricted bootstrap identity, and run the manual [bootstrap workflow](.github/workflows/bootstrap.yml). Bootstrap creates the required APIs, the `<project-id>-tfstate` state bucket, and the `github-terraform` service account; Terraform creates the demo bucket later. After bootstrap, use its workflow summary to update the state bucket in [`backend.tf`](backend.tf) and configure the Terraform service-account Actions variable. The summary also prints the values the existing [`terraform.yml`](.github/workflows/terraform.yml) consumes; you do not need to edit that workflow. See the [setup and post-bootstrap checklist](pre-requisites.md).
 
 The configuration creates:
 
@@ -49,11 +49,11 @@ Summary of what must exist:
 
 | # | Prerequisite | Why |
 | --- | --- | --- |
-| 1 | GCP project with billing linked | Required before resources can be provisioned |
+| 1 | Existing GCP project with billing linked | Required before resources can be provisioned |
 | 2 | Shared WIF provider and bootstrap service-account Actions variable | Authenticate the manual bootstrap workflow without a key |
 | 3 | Manual bootstrap workflow completed | Creates APIs, state bucket and Terraform service account |
 | 4 | State bucket name set in `backend.tf` | Terraform needs somewhere to keep state |
-| 5 | `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER` and `GCP_SERVICE_ACCOUNT` Actions variables | Supplies the target project and WIF identity to the main workflow |
+| 5 | Terraform service-account Actions variable configured from bootstrap summary | Allows the main workflow to impersonate the Terraform service account |
 | 6 | GitHub repository using SHA-1 | Required by GitHub Actions checkout |
 
 For local runs you also need Terraform 1.5 or later, the Google Cloud CLI (`gcloud`) and Git.
@@ -185,27 +185,23 @@ When dispatched, the workflow:
 5. Creates the `github-terraform` service account and grants it only the storage permissions needed by Terraform.
 6. Grants this repository's GitHub identity permission to impersonate the Terraform service account.
 
-The workflow summary contains the state bucket, service account, and shared WIF provider resource name. Configure [backend.tf](backend.tf) and the repository Actions variables using those values:
+The workflow summary prints the exact values used by the Terraform workflow. Update [backend.tf](backend.tf) with the state bucket and set the Terraform service-account Actions variable to the value shown. The project ID must match the workflow input; the shared WIF provider is already configured for bootstrap and is reused by Terraform.
 
 | Variable | Value |
 | --- | --- |
-| `GCP_PROJECT_ID` | The project ID supplied to the workflow |
-| `GCP_WIF_PROVIDER` | Full WIF provider resource name |
 | `GCP_SERVICE_ACCOUNT` | `github-terraform@<project-id>.iam.gserviceaccount.com` |
 
 The workflow can be rerun. It creates missing resources and reapplies required IAM bindings. It stops rather than overwriting an existing state bucket with incompatible settings. The shared provider is created during the initial Cloud Shell setup and is not recreated by this workflow.
 
-### Configure GitHub repository variables
+### Configure the Terraform service account
 
-Add these **Actions variables** under **Settings > Secrets and variables > Actions > Variables**:
+Set `GCP_SERVICE_ACCOUNT` under **Settings > Secrets and variables > Actions > Variables** to the service account printed in the bootstrap summary:
 
 | Variable | Description |
 | --- | --- |
-| `GCP_PROJECT_ID` | GCP project ID; exposed to Terraform as `TF_VAR_project_id` |
-| `GCP_WIF_PROVIDER` | Full Workload Identity Provider resource name |
 | `GCP_SERVICE_ACCOUNT` | Google Cloud service account that runs Terraform |
 
-> **Verification:** if `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, and `GCP_SERVICE_ACCOUNT` are set in the repository's Actions variables and their values match the GCP project and WIF setup, the workflow should authenticate successfully and pass the project ID to Terraform.
+> **Verification:** the Terraform service-account variable must point to the service account created by bootstrap. The project ID and shared WIF provider are already configured for this repository and their expected values are shown in the bootstrap summary.
 
 Example WIF provider value:
 
