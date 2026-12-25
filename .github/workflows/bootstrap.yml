@@ -1,0 +1,138 @@
+name: bootstrap
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_id:
+        description: GCP project ID (project must exist and have billing enabled)
+        required: true
+        type: string
+      region:
+        description: Region for the Terraform state bucket
+        default: europe-west2
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: gcp-bootstrap-${{ inputs.project_id }}
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_BOOTSTRAP_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ inputs.project_id }}
+
+      - name: Provision GCP prerequisites
+        env:
+          PROJECT_ID: ${{ inputs.project_id }}
+          REGION: ${{ inputs.region }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          project_number="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+          if [[ -z "$project_number" ]]; then
+            echo "::error::Could not determine the project number for $PROJECT_ID."
+            exit 1
+          fi
+          provider_name="projects/${project_number}/locations/global/workloadIdentityPools/github-pool/providers/github-provider"
+
+          billing_enabled="$(gcloud billing projects describe "$PROJECT_ID" --format='value(billingEnabled)')"
+          if [[ "${billing_enabled,,}" != "true" ]]; then
+            echo "::error::Billing is not enabled for $PROJECT_ID. Enable billing and run this workflow again."
+            exit 1
+          fi
+
+          gcloud services enable \
+            storage.googleapis.com \
+            iam.googleapis.com \
+            iamcredentials.googleapis.com \
+            sts.googleapis.com \
+            cloudresourcemanager.googleapis.com \
+            --project="$PROJECT_ID"
+
+          state_bucket="${PROJECT_ID}-tfstate"
+          bucket_list="$(gcloud storage buckets list --project="$PROJECT_ID" --format='value(name)')"
+          bucket_exists=false
+          if printf '%s\n' "$bucket_list" | sed -e 's#^gs://##' -e 's#/$##' | grep -Fxq "$state_bucket"; then
+            bucket_details="$(gcloud storage buckets describe "gs://${state_bucket}" --format=json)"
+            uniform_access="$(jq -r '.iamConfiguration.uniformBucketLevelAccess.enabled // false' <<< "$bucket_details")"
+            public_access_prevention="$(jq -r '.iamConfiguration.publicAccessPrevention // "inherited"' <<< "$bucket_details")"
+            bucket_location="$(jq -r '.location // empty' <<< "$bucket_details")"
+            if [[ "$uniform_access" != "true" || "$public_access_prevention" != "enforced" ]]; then
+              echo "::error::State bucket gs://${state_bucket} already exists but lacks uniform bucket-level access or enforced public access prevention. Fix its settings and run this workflow again."
+              exit 1
+            fi
+            bucket_exists=true
+            echo "State bucket gs://${state_bucket} already exists with the required access controls."
+            if [[ "${bucket_location,,}" != "${REGION,,}" ]]; then
+              echo "::notice::Existing state bucket location is ${bucket_location}; leaving it unchanged (requested region: ${REGION})."
+            fi
+          fi
+
+          service_account_id="github-terraform"
+          service_account_email="${service_account_id}@${PROJECT_ID}.iam.gserviceaccount.com"
+          service_accounts="$(gcloud iam service-accounts list --project="$PROJECT_ID" --format='value(email)')"
+          service_account_exists=false
+          if printf '%s\n' "$service_accounts" | grep -Fxq "$service_account_email"; then
+            service_account_details="$(gcloud iam service-accounts describe "$service_account_email" \
+              --project="$PROJECT_ID" \
+              --format=json)"
+            if [[ "$(jq -r '.disabled // false' <<< "$service_account_details")" == "true" ]]; then
+              echo "::error::Service account ${service_account_email} is disabled; it was left unchanged."
+              exit 1
+            fi
+            service_account_exists=true
+            echo "Service account ${service_account_email} already exists and is enabled."
+          fi
+
+          if [[ "$bucket_exists" == false ]]; then
+            gcloud storage buckets create "gs://${state_bucket}" \
+              --project="$PROJECT_ID" \
+              --location="$REGION" \
+              --uniform-bucket-level-access \
+              --public-access-prevention
+          fi
+          gcloud storage buckets update "gs://${state_bucket}" --versioning
+
+          if [[ "$service_account_exists" == false ]]; then
+            gcloud iam service-accounts create "$service_account_id" \
+              --project="$PROJECT_ID" \
+              --display-name="GitHub Terraform deployer"
+          fi
+          gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+            --member="serviceAccount:${service_account_email}" \
+            --role="roles/storage.admin" \
+            --quiet
+
+          gcloud iam service-accounts add-iam-policy-binding "$service_account_email" \
+            --project="$PROJECT_ID" \
+            --role="roles/iam.workloadIdentityUser" \
+            --member="principalSet://iam.googleapis.com/projects/${project_number}/locations/global/workloadIdentityPools/github-pool/attribute.repository/${GITHUB_REPOSITORY}" \
+            --quiet
+
+          {
+            echo "## GCP prerequisites provisioned"
+            echo
+            echo "- Project: \`${PROJECT_ID}\`"
+            echo "- State bucket: \`gs://${state_bucket}\`"
+            echo "- Service account: \`${service_account_email}\`"
+            echo "- WIF provider: \`${provider_name}\`"
+            echo "- GitHub repository: \`${GITHUB_REPOSITORY}\`"
+            echo
+            echo "Set the Terraform backend bucket in \`backend.tf\` to \`${state_bucket}\`, then set the repository Actions variables \`GCP_PROJECT_ID\`, \`GCP_WIF_PROVIDER\`, and \`GCP_SERVICE_ACCOUNT\` to the values above."
+          } >> "$GITHUB_STEP_SUMMARY"
