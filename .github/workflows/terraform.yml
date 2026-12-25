@@ -35,6 +35,6 @@ jobs:
       - name: Plan
         run: terraform plan -out=tfplan
 
-      - name: Apply (only on main)
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+      - name: Apply
+        if: (github.ref == 'refs/heads/main' && github.event_name == 'push') || github.event_name == 'workflow_dispatch'
         run: terraform apply -auto-approve tfplan
