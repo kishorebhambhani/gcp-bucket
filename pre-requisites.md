@@ -34,7 +34,15 @@ The workflow does not create a Google account.
 
 ## GCP Project
 
-Create the project and link billing before running the workflow. The workflow does not create the GCP project or enable billing.
+Create the project and link a billing account before running the workflow. The workflow does not create the GCP project or enable billing for it.
+
+No manual API-enablement step is needed for Cloud Billing. The bootstrap workflow runs this command automatically before checking the project's billing status:
+
+```bash
+gcloud services enable cloudbilling.googleapis.com --project="<project-id>"
+```
+
+The bootstrap service account therefore needs the documented `roles/serviceusage.serviceUsageAdmin` role.
 
 Verify billing in GCP Cloud Shell:
 

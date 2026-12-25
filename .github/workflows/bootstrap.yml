@@ -26,6 +26,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
@@ -51,6 +53,7 @@ jobs:
           fi
           provider_name="projects/${project_number}/locations/global/workloadIdentityPools/github-pool/providers/github-provider"
 
+          gcloud services enable cloudbilling.googleapis.com --project="$PROJECT_ID"
           billing_enabled="$(gcloud billing projects describe "$PROJECT_ID" --format='value(billingEnabled)')"
           if [[ "${billing_enabled,,}" != "true" ]]; then
             echo "::error::Billing is not enabled for $PROJECT_ID. Enable billing and run this workflow again."

@@ -179,7 +179,7 @@ The workflow inputs are:
 When dispatched, the workflow:
 
 1. Authenticates through the shared provider as the bootstrap service account, whose IAM binding accepts only the `bootstrap` workflow on `main`.
-2. Verifies the project exists and billing is enabled.
+2. Verifies the project exists, enables the Cloud Billing API, and checks that billing is enabled.
 3. Enables Cloud Storage, IAM, IAM Credentials, STS, and Cloud Resource Manager APIs.
 4. Creates `${project_id}-tfstate` with uniform bucket-level access, public access prevention, and versioning.
 5. Creates the `github-terraform` service account and grants it only the storage permissions needed by Terraform.
