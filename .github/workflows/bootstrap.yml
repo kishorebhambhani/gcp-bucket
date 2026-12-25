@@ -3,10 +3,6 @@ name: bootstrap
 on:
   workflow_dispatch:
     inputs:
-      project_id:
-        description: GCP project ID (project must exist and have billing enabled)
-        required: true
-        type: string
       region:
         description: Region for the Terraform state bucket
         default: europe-west2
@@ -18,7 +14,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: gcp-bootstrap-${{ inputs.project_id }}
+  group: gcp-bootstrap-${{ vars.GCP_PROJECT_ID }}
   cancel-in-progress: false
 
 jobs:
@@ -35,12 +31,12 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v2
         with:
-          project_id: ${{ inputs.project_id }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
 
       - name: Provision GCP prerequisites
         id: provision
         env:
-          PROJECT_ID: ${{ inputs.project_id }}
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
           REGION: ${{ inputs.region }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         shell: bash
@@ -137,7 +133,7 @@ jobs:
 
       - name: Print Terraform configuration
         env:
-          PROJECT_ID: ${{ inputs.project_id }}
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
           STATE_BUCKET: ${{ steps.provision.outputs.state_bucket }}
           SERVICE_ACCOUNT_EMAIL: ${{ steps.provision.outputs.service_account_email }}
           PROVIDER_NAME: ${{ steps.provision.outputs.provider_name }}
@@ -155,5 +151,5 @@ jobs:
             echo "| Actions variable \`GCP_WIF_PROVIDER\` | \`${PROVIDER_NAME}\` |"
             echo "| Actions variable \`GCP_SERVICE_ACCOUNT\` | \`${SERVICE_ACCOUNT_EMAIL}\` |"
             echo
-            echo "The shared WIF provider is already configured for bootstrap. Verify that the Terraform project ID matches the project supplied to this run, then set or update \`GCP_SERVICE_ACCOUNT\` to the value above. The checked-in \`.github/workflows/terraform.yml\` already consumes these settings; no workflow-file edit is needed."
+            echo "The shared WIF provider is already configured for bootstrap. Set or update \`GCP_SERVICE_ACCOUNT\` to the value above. The checked-in \`.github/workflows/terraform.yml\` already consumes these settings; no workflow-file edit is needed."
           } >> "$GITHUB_STEP_SUMMARY"
