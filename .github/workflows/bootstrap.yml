@@ -83,7 +83,7 @@ jobs:
             exit 1
           fi
 
-          if ! gcloud iam service-accounts describe "$BOOTSTRAP_SERVICE_ACCOUNT" --project="$PROJECT_ID" >/tmp/bootstrap-sa.json; then
+          if ! gcloud iam service-accounts describe "$BOOTSTRAP_SERVICE_ACCOUNT" --project="$PROJECT_ID" --format=json >/tmp/bootstrap-sa.json; then
             echo "::error::Bootstrap service account $BOOTSTRAP_SERVICE_ACCOUNT does not exist or is not accessible."
             exit 1
           fi
