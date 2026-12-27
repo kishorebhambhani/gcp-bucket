@@ -220,7 +220,7 @@ Bootstrap creates or enables:
 - The `<project-id>-tfstate` bucket, with versioning, uniform bucket-level access, and public access prevention.
 - The `github-terraform@<project-id>.iam.gserviceaccount.com` service account, its project storage role, and the binding that lets this GitHub repository impersonate it.
 
-If a previous bootstrap attempt created the bucket or service account but failed validation, rerun the workflow after correcting the reported issue. The workflow reuses those resources, reapplies the required bucket settings and IAM bindings, and preserves existing bucket objects.
+If a previous bootstrap attempt created the bucket or service account but failed validation, rerun the workflow after correcting the reported issue. The workflow reuses those resources, applies and confirms the required bucket settings through the Cloud Storage API, reapplies IAM bindings, and preserves existing bucket objects.
 
 The final **Print Terraform configuration** step shows the exact state bucket and variable values used by the Terraform workflow. Configure this repository setting:
 

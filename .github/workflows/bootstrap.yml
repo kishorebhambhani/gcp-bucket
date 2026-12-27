@@ -144,10 +144,20 @@ jobs:
               --uniform-bucket-level-access \
               --public-access-prevention
           fi
-          gcloud storage buckets update "gs://${state_bucket}" \
-            --uniform-bucket-level-access \
-            --public-access-prevention \
-            --versioning
+          bucket_settings="$(jq -n '{iamConfiguration: {uniformBucketLevelAccess: {enabled: true}, publicAccessPrevention: "enforced"}, versioning: {enabled: true}}')"
+          access_token="$(gcloud auth print-access-token)"
+          curl --fail --silent --show-error \
+            --request PATCH \
+            --header "Authorization: Bearer ${access_token}" \
+            --header "Content-Type: application/json" \
+            --data "$bucket_settings" \
+            "https://storage.googleapis.com/storage/v1/b/${state_bucket}" \
+            > /tmp/bootstrap-state-bucket-update.json
+          unset access_token
+          if ! jq -e '.iamConfiguration.uniformBucketLevelAccess.enabled == true and .iamConfiguration.publicAccessPrevention == "enforced" and .versioning.enabled == true' /tmp/bootstrap-state-bucket-update.json >/dev/null; then
+            echo "::error::Cloud Storage did not confirm the required state-bucket settings."
+            exit 1
+          fi
 
           existing_service_accounts="$(gcloud iam service-accounts list --project="$PROJECT_ID" --format='value(email)')"
           if ! grep -Fxq "$service_account_email" <<< "$existing_service_accounts"; then
