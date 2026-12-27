@@ -202,7 +202,7 @@ jobs:
             fi
           done
 
-          gcloud storage buckets describe "gs://${STATE_BUCKET}" --format=json >/tmp/bootstrap-state-bucket.json
+          gcloud storage buckets describe "gs://${STATE_BUCKET}" --raw --format=json >/tmp/bootstrap-state-bucket.json
           uniform_access="$(jq -r '.iamConfiguration.uniformBucketLevelAccess.enabled // false' /tmp/bootstrap-state-bucket.json)"
           public_access_prevention="$(jq -r '.iamConfiguration.publicAccessPrevention // "inherited"' /tmp/bootstrap-state-bucket.json)"
           versioning="$(jq -r '.versioning.enabled // false' /tmp/bootstrap-state-bucket.json)"
