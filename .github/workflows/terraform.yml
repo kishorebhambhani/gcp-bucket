@@ -19,6 +19,51 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Validate configuration
+        env:
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$PROJECT_ID" ]]; then
+            echo "::error::Repository variable GCP_PROJECT_ID is required."
+            exit 1
+          fi
+          if [[ -z "$WIF_PROVIDER" ]]; then
+            echo "::error::Repository variable GCP_WIF_PROVIDER is required."
+            exit 1
+          fi
+          if [[ -z "$SERVICE_ACCOUNT" ]]; then
+            echo "::error::Repository variable GCP_SERVICE_ACCOUNT is required."
+            exit 1
+          fi
+          if [[ "$WIF_PROVIDER" != projects/*/locations/global/workloadIdentityPools/*/providers/* ]]; then
+            echo "::error::GCP_WIF_PROVIDER must be a full Workload Identity provider resource name."
+            exit 1
+          fi
+          if [[ "$SERVICE_ACCOUNT" != "github-terraform@${PROJECT_ID}.iam.gserviceaccount.com" ]]; then
+            echo "::error::GCP_SERVICE_ACCOUNT must be github-terraform@${PROJECT_ID}.iam.gserviceaccount.com."
+            exit 1
+          fi
+
+          backend_bucket="$(sed -n 's/^[[:space:]]*bucket[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' backend.tf | head -n 1)"
+          expected_bucket="${PROJECT_ID}-tfstate"
+          if [[ -z "$backend_bucket" ]]; then
+            echo "::error::backend.tf must define a GCS state bucket."
+            exit 1
+          fi
+          if [[ "$backend_bucket" == *"<"* || "$backend_bucket" == *">"* || "$backend_bucket" == "project-git-bucket-demo-tfstate" ]]; then
+            echo "::error::backend.tf still contains the placeholder state bucket. Set it to gs://${expected_bucket} or ${expected_bucket}."
+            exit 1
+          fi
+          if [[ "$backend_bucket" != "$expected_bucket" ]]; then
+            echo "::error::backend.tf bucket '$backend_bucket' does not match the bootstrap state bucket '$expected_bucket'."
+            exit 1
+          fi
+
       - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
@@ -26,7 +71,35 @@ jobs:
 
       - uses: hashicorp/setup-terraform@v3
 
-      - run: terraform init
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Validate GCP prerequisites
+        env:
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if ! gcloud storage buckets describe "gs://${PROJECT_ID}-tfstate" --project="$PROJECT_ID" >/tmp/tfstate-bucket.json; then
+            echo "::error::State bucket gs://${PROJECT_ID}-tfstate does not exist or is not accessible by the Terraform service account."
+            exit 1
+          fi
+
+          uniform_access="$(jq -r '.iamConfiguration.uniformBucketLevelAccess.enabled // false' /tmp/tfstate-bucket.json)"
+          public_access_prevention="$(jq -r '.iamConfiguration.publicAccessPrevention // "inherited"' /tmp/tfstate-bucket.json)"
+          versioning="$(jq -r '.versioning.enabled // false' /tmp/tfstate-bucket.json)"
+          if [[ "$uniform_access" != "true" || "$public_access_prevention" != "enforced" ]]; then
+            echo "::error::State bucket gs://${PROJECT_ID}-tfstate lacks uniform bucket-level access or enforced public access prevention."
+            exit 1
+          fi
+          if [[ "$versioning" != "true" ]]; then
+            echo "::error::State bucket gs://${PROJECT_ID}-tfstate does not have versioning enabled."
+            exit 1
+          fi
+
+      - run: terraform init -input=false -reconfigure
 
       - run: terraform fmt -check
 

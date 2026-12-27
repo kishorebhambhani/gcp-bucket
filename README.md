@@ -171,11 +171,13 @@ That setup creates the bootstrap service account, grants its roles, creates the 
 - `GCP_WIF_PROVIDER`: full resource name of `github-provider` (shared by both workflows)
 - `GCP_BOOTSTRAP_SERVICE_ACCOUNT`: `github-bootstrap@<project-id>.iam.gserviceaccount.com`
 
-The workflow inputs are:
+The workflow configuration is provided by repository Actions variables and one workflow input:
 
-| Input | Required | Description |
+| Setting | Required | Description |
 | --- | --- | --- |
-| `project_id` | Yes | Existing GCP project ID with billing enabled |
+| `GCP_PROJECT_ID` | Yes | Existing GCP project ID with billing enabled |
+| `GCP_WIF_PROVIDER` | Yes | Full resource name of the shared WIF provider |
+| `GCP_BOOTSTRAP_SERVICE_ACCOUNT` | Yes | `github-bootstrap@<project-id>.iam.gserviceaccount.com` |
 | `region` | Yes | Location for the Terraform state bucket; defaults to `europe-west2` |
 
 When dispatched, the workflow:
@@ -186,6 +188,7 @@ When dispatched, the workflow:
 4. Creates `${project_id}-tfstate` with uniform bucket-level access, public access prevention, and versioning.
 5. Creates the `github-terraform` service account and grants it only the storage permissions needed by Terraform.
 6. Grants this repository's GitHub identity permission to impersonate the Terraform service account.
+7. Revalidates enabled APIs, state-bucket settings, service-account state, project IAM, and the Workload Identity binding before printing the Terraform configuration.
 
 The workflow summary prints the exact values used by the Terraform workflow. Update [backend.tf](backend.tf) with the state bucket and set the Terraform service-account Actions variable to the value shown. The project ID must match the workflow input; the shared WIF provider is already configured for bootstrap and is reused by Terraform.
 
@@ -194,6 +197,8 @@ The workflow summary prints the exact values used by the Terraform workflow. Upd
 | `GCP_SERVICE_ACCOUNT` | `github-terraform@<project-id>.iam.gserviceaccount.com` |
 
 The workflow can be rerun. It creates missing resources and reapplies required IAM bindings. It stops rather than overwriting an existing state bucket with incompatible settings. The shared provider is created during the initial Cloud Shell setup and is not recreated by this workflow.
+
+Both pipelines fail closed. Bootstrap fails before authentication when required Actions variables are missing or malformed, and fails afterward if the project, billing, identities, or WIF configuration do not match the expected setup. Terraform fails before planning if its project, WIF provider, service account, or `backend.tf` bucket is missing or inconsistent; it also fails if the state bucket is inaccessible or lacks uniform access, public access prevention, or versioning.
 
 ### Configure the Terraform service account
 

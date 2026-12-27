@@ -24,6 +24,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Validate bootstrap configuration
+        env:
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          BOOTSTRAP_SERVICE_ACCOUNT: ${{ vars.GCP_BOOTSTRAP_SERVICE_ACCOUNT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$PROJECT_ID" ]]; then
+            echo "::error::Repository variable GCP_PROJECT_ID is required."
+            exit 1
+          fi
+          if [[ -z "$WIF_PROVIDER" ]]; then
+            echo "::error::Repository variable GCP_WIF_PROVIDER is required."
+            exit 1
+          fi
+          if [[ -z "$BOOTSTRAP_SERVICE_ACCOUNT" ]]; then
+            echo "::error::Repository variable GCP_BOOTSTRAP_SERVICE_ACCOUNT is required."
+            exit 1
+          fi
+          if [[ "$WIF_PROVIDER" != projects/*/locations/global/workloadIdentityPools/*/providers/* ]]; then
+            echo "::error::GCP_WIF_PROVIDER must be a full Workload Identity provider resource name."
+            exit 1
+          fi
+          if [[ "$BOOTSTRAP_SERVICE_ACCOUNT" != "github-bootstrap@${PROJECT_ID}.iam.gserviceaccount.com" ]]; then
+            echo "::error::GCP_BOOTSTRAP_SERVICE_ACCOUNT must be github-bootstrap@${PROJECT_ID}.iam.gserviceaccount.com."
+            exit 1
+          fi
+
       - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
@@ -32,6 +62,42 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
         with:
           project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Validate GCP bootstrap prerequisites
+        env:
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          BOOTSTRAP_SERVICE_ACCOUNT: ${{ vars.GCP_BOOTSTRAP_SERVICE_ACCOUNT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          project_number="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null || true)"
+          if [[ -z "$project_number" ]]; then
+            echo "::error::Project $PROJECT_ID does not exist or is not accessible by the bootstrap identity."
+            exit 1
+          fi
+          expected_provider="projects/${project_number}/locations/global/workloadIdentityPools/github-pool/providers/github-provider"
+          if [[ "$WIF_PROVIDER" != "$expected_provider" ]]; then
+            echo "::error::GCP_WIF_PROVIDER does not match the shared github-pool/github-provider for $PROJECT_ID."
+            exit 1
+          fi
+
+          if ! gcloud iam service-accounts describe "$BOOTSTRAP_SERVICE_ACCOUNT" --project="$PROJECT_ID" >/tmp/bootstrap-sa.json; then
+            echo "::error::Bootstrap service account $BOOTSTRAP_SERVICE_ACCOUNT does not exist or is not accessible."
+            exit 1
+          fi
+          bootstrap_disabled="$(jq -r '.disabled // false' /tmp/bootstrap-sa.json)"
+          if [[ "$bootstrap_disabled" == "true" ]]; then
+            echo "::error::Bootstrap service account $BOOTSTRAP_SERVICE_ACCOUNT is disabled."
+            exit 1
+          fi
+
+          billing_enabled="$(gcloud billing projects describe "$PROJECT_ID" --format='value(billingEnabled)' 2>/dev/null || true)"
+          if [[ "${billing_enabled,,}" != "true" ]]; then
+            echo "::error::Billing is not enabled for $PROJECT_ID. Link a billing account and run this workflow again."
+            exit 1
+          fi
 
       - name: Provision GCP prerequisites
         id: provision
@@ -130,6 +196,56 @@ jobs:
             echo "service_account_email=${service_account_email}"
             echo "provider_name=${provider_name}"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Validate provisioned resources
+        env:
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          REGION: ${{ inputs.region }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          STATE_BUCKET: ${{ steps.provision.outputs.state_bucket }}
+          SERVICE_ACCOUNT_EMAIL: ${{ steps.provision.outputs.service_account_email }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          required_apis="cloudbilling.googleapis.com storage.googleapis.com iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com cloudresourcemanager.googleapis.com"
+          enabled_apis="$(gcloud services list --enabled --project="$PROJECT_ID" --format='value(config.name)')"
+          for api in $required_apis; do
+            if ! grep -Fxq "$api" <<< "$enabled_apis"; then
+              echo "::error::Required GCP API '$api' is not enabled."
+              exit 1
+            fi
+          done
+
+          gcloud storage buckets describe "gs://${STATE_BUCKET}" --format=json >/tmp/bootstrap-state-bucket.json
+          uniform_access="$(jq -r '.iamConfiguration.uniformBucketLevelAccess.enabled // false' /tmp/bootstrap-state-bucket.json)"
+          public_access_prevention="$(jq -r '.iamConfiguration.publicAccessPrevention // "inherited"' /tmp/bootstrap-state-bucket.json)"
+          versioning="$(jq -r '.versioning.enabled // false' /tmp/bootstrap-state-bucket.json)"
+          if [[ "$uniform_access" != "true" || "$public_access_prevention" != "enforced" || "$versioning" != "true" ]]; then
+            echo "::error::State bucket gs://${STATE_BUCKET} does not have uniform access, public access prevention, and versioning configured."
+            exit 1
+          fi
+
+          gcloud iam service-accounts describe "$SERVICE_ACCOUNT_EMAIL" --project="$PROJECT_ID" >/tmp/bootstrap-terraform-sa.json
+          terraform_sa_disabled="$(jq -r '.disabled // false' /tmp/bootstrap-terraform-sa.json)"
+          if [[ "$terraform_sa_disabled" == "true" ]]; then
+            echo "::error::Terraform service account $SERVICE_ACCOUNT_EMAIL is disabled."
+            exit 1
+          fi
+
+          project_bindings="$(gcloud projects get-iam-policy "$PROJECT_ID" --format=json)"
+          if ! jq -e --arg member "serviceAccount:${SERVICE_ACCOUNT_EMAIL}" '.bindings[]? | select(.role == "roles/storage.admin") | (.members // []) | index($member)' <<< "$project_bindings" >/dev/null; then
+            echo "::error::Terraform service account $SERVICE_ACCOUNT_EMAIL is missing roles/storage.admin."
+            exit 1
+          fi
+
+          project_number="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+          wif_bindings="$(gcloud iam service-accounts get-iam-policy "$SERVICE_ACCOUNT_EMAIL" --project="$PROJECT_ID" --format=json)"
+          wif_member="principalSet://iam.googleapis.com/projects/${project_number}/locations/global/workloadIdentityPools/github-pool/attribute.repository/${GITHUB_REPOSITORY}"
+          if ! jq -e --arg member "$wif_member" '.bindings[]? | select(.role == "roles/iam.workloadIdentityUser") | (.members // []) | any(. == $member)' <<< "$wif_bindings" >/dev/null; then
+            echo "::error::Terraform service account $SERVICE_ACCOUNT_EMAIL is missing the required GitHub Workload Identity binding."
+            exit 1
+          fi
 
       - name: Print Terraform configuration
         env:

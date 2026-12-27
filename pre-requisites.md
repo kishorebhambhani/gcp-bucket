@@ -231,4 +231,10 @@ You do **not** need to edit [`.github/workflows/terraform.yml`](.github/workflow
 
 Once configured, `terraform.yml` can initialize its remote state and authenticate to GCP. Its Terraform apply creates the `<project-id>-demo-bucket`. For the full workflow details, see [README.md](README.md#bootstrap-workflow).
 
+The pipelines are designed to stop when configuration is incomplete:
+
+- `bootstrap.yml` validates that `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, and `GCP_BOOTSTRAP_SERVICE_ACCOUNT` exist and match the bootstrap identities, then verifies project access, billing, the shared provider, the bootstrap service account, and the provisioned APIs, bucket, Terraform service account, and IAM bindings.
+- `terraform.yml` validates that `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, and `GCP_SERVICE_ACCOUNT` exist and match the bootstrap project; it also verifies that `backend.tf` names the `${GCP_PROJECT_ID}-tfstate` bucket and that the authenticated Terraform identity can access a bucket with the required access controls and versioning.
+- A missing variable, mismatched resource name, disabled identity, inaccessible project or bucket, or incompatible state-bucket setting causes the relevant workflow to fail rather than continuing to provision or apply resources.
+
 When you have finished the lab, follow the [GCP lab cleanup guide](cleanup.md) to remove the resources created during setup and by the workflows.
