@@ -7,6 +7,7 @@ This document lists what must exist before you run [.github/workflows/bootstrap.
 - [ ] You have a Google account and can sign in to the GCP Console.
 - [ ] The target GCP project already exists and has billing enabled.
 - [ ] You know the GCP project ID.
+- [ ] A project administrator has granted the active operator the temporary cleanup permissions listed below.
 - [ ] A dedicated GitHub bootstrap service account exists in the project.
 - [ ] The bootstrap service account has the required GCP IAM roles.
 - [ ] One Workload Identity provider can impersonate the bootstrap service account only from the `bootstrap` workflow on `main`.
@@ -18,6 +19,47 @@ This document lists what must exist before you run [.github/workflows/bootstrap.
 Sign in to the [Google Cloud Console](https://console.cloud.google.com/) with a Google account that can administer the existing project and grant the IAM roles needed for bootstrap. The account can be a personal Google Account or a Google Workspace account supplied by your organization.
 
 The target project must already exist and have a billing account linked. The workflow enables the Cloud Billing API and verifies billing status, but does not create the project or link a billing account. Organization-managed accounts may require administrator approval for project IAM changes.
+
+## Grant the Operator Temporary Cleanup Permissions
+
+The bootstrap service account's roles do not transfer to the Google account that runs `gcloud` or local Terraform. To ensure that the same operator can later destroy the Terraform bucket, remove IAM bindings, and delete the service accounts and Workload Identity resources, grant the active operator these temporary project roles:
+
+- `roles/storage.admin` — destroy the Terraform-managed bucket and delete the state bucket.
+- `roles/iam.serviceAccountAdmin` — remove service-account IAM policies and delete the service accounts.
+- `roles/iam.workloadIdentityPoolAdmin` — delete the Workload Identity provider and pool.
+- `roles/resourcemanager.projectIamAdmin` — remove the project-level role bindings.
+
+Have a project administrator grant the roles to the exact Google user who will perform cleanup. If that is your active Cloud Shell account, confirm its identity first:
+
+```bash
+gcloud auth list --filter="status:ACTIVE" --format="value(account)"
+```
+
+Then run the following as a project IAM administrator, replacing the email with that account. First inspect and record which of these roles the user already has; do not remove those pre-existing roles later. Do not grant these roles to `github-bootstrap` expecting the operator to inherit them. Remove only roles newly granted for the lab after teardown, as described in [cleanup.md](cleanup.md#6-revoke-temporary-operator-cleanup-roles).
+
+```bash
+export PROJECT_ID="<project-id>"
+export OPERATOR_EMAIL="<active-gcloud-user-email>"
+
+gcloud projects get-iam-policy "$PROJECT_ID" \
+  --flatten="bindings[].members" \
+  --filter="bindings.members=user:${OPERATOR_EMAIL}" \
+  --format="table(bindings.role)"
+
+for ROLE in \
+  roles/storage.admin \
+  roles/iam.serviceAccountAdmin \
+  roles/iam.workloadIdentityPoolAdmin \
+  roles/resourcemanager.projectIamAdmin
+do
+  gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+    --member="user:${OPERATOR_EMAIL}" \
+    --role="$ROLE" \
+    --quiet
+done
+```
+
+These are administrative permissions; keep them only as long as needed for this lab cleanup. The optional whole-project deletion path requires project-deletion permission as well and may be restricted by organization policy.
 
 ## GCP Project
 

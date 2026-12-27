@@ -58,6 +58,8 @@ Summary of what must exist:
 
 For local runs you also need Terraform 1.5 or later, the Google Cloud CLI (`gcloud`) and Git.
 
+The bootstrap service account's IAM roles do not apply to the person running `gcloud` or local Terraform. Follow the temporary operator permission steps in [pre-requisites.md](pre-requisites.md#grant-the-operator-temporary-cleanup-permissions) so the active operator has a documented teardown path.
+
 The bucket name is generated as `<project_id>-demo-bucket`. It must be unique across Google Cloud and use only lowercase letters, numbers, dashes, underscores and dots.
 
 ## Repository Configuration
@@ -87,7 +89,7 @@ region     = "europe-west2"
 
 ## Configure the Remote State Bucket
 
-The state bucket must already exist, because Terraform does not create it through this configuration. Create it as described in [pre-requisites.md, Step 4](pre-requisites.md#step-4-terraform-state-bucket), then set its exact name in `backend.tf`:
+The state bucket must already exist, because Terraform does not create it through this configuration. Create it as described in [pre-requisites.md, After Bootstrap](pre-requisites.md#after-bootstrap-configure-the-terraform-workflow), then set its exact name in `backend.tf`:
 
 ```hcl
 backend "gcs" {
@@ -147,7 +149,7 @@ After a successful apply, get the bucket URL with:
 terraform output bucket_url
 ```
 
-Your own account needs storage permissions on the project and access to the state bucket when running locally.
+Your active Google account needs access to the state bucket and the project permissions listed in [pre-requisites.md](pre-requisites.md#grant-the-operator-temporary-cleanup-permissions) when running locally or cleaning up. Permissions granted to `github-bootstrap` do not transfer to your account.
 
 ## GitHub Actions Usage
 
@@ -263,9 +265,13 @@ The state file is named `default.tfstate`. A successful run ends with `Apply com
 | Init: `bucket doesn't exist` | Wrong or placeholder bucket name in `backend.tf` | Use the exact state bucket name |
 | fmt exit code 3 | Files not formatted | Run `terraform fmt` and push |
 | No **Run workflow** button | Missing `workflow_dispatch:` or the workflow file is not on the default branch | Add it and push to `main` |
+| Cleanup: `iam.serviceAccounts.delete` denied | The active `gcloud` user lacks cleanup permissions; the bootstrap service account's roles do not transfer | Have a project administrator grant the temporary operator roles in [pre-requisites.md](pre-requisites.md#grant-the-operator-temporary-cleanup-permissions) |
+| Cleanup: IAM policy binding not found | Project, service account, role, or case-sensitive repository member does not match the binding | Inspect the exact policy and member in [cleanup.md](cleanup.md#4-remove-workload-identity-bindings-provider-and-pool); skip only after confirming the binding is absent |
 
-More detail is in the troubleshooting table of [pre-requisites.md](pre-requisites.md#troubleshooting).
+For cleanup-related IAM errors, use the cleanup entries above and the [GCP lab cleanup guide](cleanup.md).
 
 ## Cleanup
 
 The lab creates versioned buckets, service accounts, IAM bindings, and one Workload Identity provider. Follow the complete [GCP lab cleanup guide](cleanup.md) to remove them in the right order, or to delete a dedicated lab project.
+
+The cleanup guide verifies the exact project, service accounts, roles, and case-sensitive GitHub repository member before removing IAM bindings. It skips only bindings confirmed absent; real IAM errors remain visible. Terraform resources are destroyed before the state bucket, and the operator's temporary cleanup roles are revoked last.
