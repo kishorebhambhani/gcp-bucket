@@ -2,7 +2,7 @@
 
 This repository uses Terraform to create a versioned Google Cloud Storage bucket with public access prevented. Both the main GitHub Actions pipeline and the manual bootstrap workflow authenticate using Workload Identity Federation, without stored service-account keys.
 
-> **Before the main Terraform pipeline can run:** create or select a dedicated GCP project with billing enabled, configure the restricted bootstrap identity, and run the manual [bootstrap workflow](.github/workflows/bootstrap.yml). Bootstrap creates the required APIs, the `<project-id>-tfstate` state bucket, and the `github-terraform` service account; Terraform creates the demo bucket later. Bootstrap does not reuse or delete an existing state bucket or Terraform service account, so both must be absent before dispatch. After bootstrap, configure the Terraform service-account Actions variable from its workflow summary. The Terraform workflow supplies the state bucket name to `terraform init` based on `GCP_PROJECT_ID`; no bucket edit in `backend.tf` is needed. See the [setup and post-bootstrap checklist](pre-requisites.md).
+> **Before the main Terraform pipeline can run:** create or select a dedicated GCP project with billing enabled, configure the restricted bootstrap identity, and run the manual [bootstrap workflow](.github/workflows/bootstrap.yml). Bootstrap creates or configures the `<project-id>-tfstate` state bucket and `github-terraform` service account; Terraform creates the demo bucket later. It reuses existing resources, applies the required bucket settings and IAM bindings, and does not delete bucket data. After bootstrap, configure the Terraform service-account Actions variable from its workflow summary. The Terraform workflow supplies the state bucket name to `terraform init` based on `GCP_PROJECT_ID`; no bucket edit in `backend.tf` is needed. See the [setup and post-bootstrap checklist](pre-requisites.md).
 
 The configuration creates:
 
@@ -184,8 +184,8 @@ When dispatched, the workflow:
 1. Authenticates through the shared provider as the bootstrap service account, whose IAM binding accepts only the `bootstrap` workflow on `main`.
 2. Verifies the project exists, enables the Cloud Billing API, and checks that billing is enabled.
 3. Enables Cloud Storage, IAM, IAM Credentials, STS, and Cloud Resource Manager APIs.
-4. Creates `${project_id}-tfstate` with uniform bucket-level access, public access prevention, and versioning.
-5. Creates the `github-terraform` service account and grants it only the storage permissions needed by Terraform.
+4. Creates `${project_id}-tfstate` if needed and applies uniform bucket-level access, public access prevention, and versioning.
+5. Creates the `github-terraform` service account if needed and grants it only the storage permissions needed by Terraform.
 6. Grants this repository's GitHub identity permission to impersonate the Terraform service account.
 7. Revalidates enabled APIs, state-bucket settings, service-account state, project IAM, and the Workload Identity binding before printing the Terraform configuration.
 
@@ -195,7 +195,7 @@ The workflow summary prints the exact values used by the Terraform workflow. Set
 | --- | --- |
 | `GCP_SERVICE_ACCOUNT` | `github-terraform@<project-id>.iam.gserviceaccount.com` |
 
-The workflow can be rerun. It creates missing resources and reapplies required IAM bindings. It stops rather than overwriting an existing state bucket with incompatible settings. The shared provider is created during the initial Cloud Shell setup and is not recreated by this workflow.
+The workflow can be rerun after a partial failure. It creates missing resources, reapplies the required state-bucket settings and IAM bindings, and reuses the existing Terraform service account. It does not delete or replace bucket data. The shared provider is created during the initial Cloud Shell setup and is not recreated by this workflow.
 
 Both pipelines fail closed. Bootstrap fails before authentication when required Actions variables are missing or malformed, and fails afterward if the project, billing, identities, or WIF configuration do not match the expected setup. Terraform fails before planning if its project, WIF provider, or service account is missing or inconsistent; it also fails if the expected state bucket has not been created by bootstrap, is inaccessible, or lacks uniform access, public access prevention, or versioning.
 

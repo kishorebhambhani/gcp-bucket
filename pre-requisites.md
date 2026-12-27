@@ -204,7 +204,7 @@ Push [.github/workflows/bootstrap.yml](.github/workflows/bootstrap.yml) to `main
 
 ## Ready to Run
 
-Bootstrap creates the state bucket and Terraform service account unconditionally; it does not reuse or delete existing ones. Before dispatch, ensure `<project-id>-tfstate` and `github-terraform@<project-id>.iam.gserviceaccount.com` do not exist. If a previous run created either resource, remove it manually before retrying. Do not delete a bucket that contains Terraform state you need.
+Bootstrap is safe to rerun after a partial failure. It creates the state bucket and Terraform service account if they do not exist, reapplies the required bucket settings and IAM bindings, and does not delete bucket data. Before dispatch, verify that an existing `<project-id>-tfstate` bucket belongs to the intended project and that you are comfortable retaining its contents; Terraform state in that bucket is preserved.
 
 Open **Actions > bootstrap**, select `main`, and provide only the workflow input:
 
@@ -219,6 +219,8 @@ Bootstrap creates or enables:
 - The Cloud Storage, IAM, IAM Credentials, STS, Cloud Resource Manager, and Cloud Billing APIs.
 - The `<project-id>-tfstate` bucket, with versioning, uniform bucket-level access, and public access prevention.
 - The `github-terraform@<project-id>.iam.gserviceaccount.com` service account, its project storage role, and the binding that lets this GitHub repository impersonate it.
+
+If a previous bootstrap attempt created the bucket or service account but failed validation, rerun the workflow after correcting the reported issue. The workflow reuses those resources, reapplies the required bucket settings and IAM bindings, and preserves existing bucket objects.
 
 The final **Print Terraform configuration** step shows the exact state bucket and variable values used by the Terraform workflow. Configure this repository setting:
 

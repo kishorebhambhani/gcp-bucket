@@ -136,16 +136,25 @@ jobs:
           service_account_id="github-terraform"
           service_account_email="${service_account_id}@${PROJECT_ID}.iam.gserviceaccount.com"
 
-          gcloud storage buckets create "gs://${state_bucket}" \
-            --project="$PROJECT_ID" \
-            --location="$REGION" \
+          existing_buckets="$(gcloud storage buckets list --project="$PROJECT_ID" --format='value(name)')"
+          if ! grep -Fxq "$state_bucket" <<< "$existing_buckets"; then
+            gcloud storage buckets create "gs://${state_bucket}" \
+              --project="$PROJECT_ID" \
+              --location="$REGION" \
+              --uniform-bucket-level-access \
+              --public-access-prevention
+          fi
+          gcloud storage buckets update "gs://${state_bucket}" \
             --uniform-bucket-level-access \
-            --public-access-prevention
-          gcloud storage buckets update "gs://${state_bucket}" --versioning
+            --public-access-prevention \
+            --versioning
 
-          gcloud iam service-accounts create "$service_account_id" \
-            --project="$PROJECT_ID" \
-            --display-name="GitHub Terraform deployer"
+          existing_service_accounts="$(gcloud iam service-accounts list --project="$PROJECT_ID" --format='value(email)')"
+          if ! grep -Fxq "$service_account_email" <<< "$existing_service_accounts"; then
+            gcloud iam service-accounts create "$service_account_id" \
+              --project="$PROJECT_ID" \
+              --display-name="GitHub Terraform deployer"
+          fi
           gcloud projects add-iam-policy-binding "$PROJECT_ID" \
             --member="serviceAccount:${service_account_email}" \
             --role="roles/storage.admin" \
