@@ -132,54 +132,20 @@ jobs:
             --project="$PROJECT_ID"
 
           state_bucket="${PROJECT_ID}-tfstate"
-          bucket_list="$(gcloud storage buckets list --project="$PROJECT_ID" --format='value(name)')"
-          bucket_exists=false
-          if printf '%s\n' "$bucket_list" | sed -e 's#^gs://##' -e 's#/$##' | grep -Fxq "$state_bucket"; then
-            bucket_details="$(gcloud storage buckets describe "gs://${state_bucket}" --format=json)"
-            uniform_access="$(jq -r '.iamConfiguration.uniformBucketLevelAccess.enabled // false' <<< "$bucket_details")"
-            public_access_prevention="$(jq -r '.iamConfiguration.publicAccessPrevention // "inherited"' <<< "$bucket_details")"
-            bucket_location="$(jq -r '.location // empty' <<< "$bucket_details")"
-            if [[ "$uniform_access" != "true" || "$public_access_prevention" != "enforced" ]]; then
-              echo "::error::State bucket gs://${state_bucket} already exists but lacks uniform bucket-level access or enforced public access prevention. Fix its settings and run this workflow again."
-              exit 1
-            fi
-            bucket_exists=true
-            echo "State bucket gs://${state_bucket} already exists with the required access controls."
-            if [[ "${bucket_location,,}" != "${REGION,,}" ]]; then
-              echo "::notice::Existing state bucket location is ${bucket_location}; leaving it unchanged (requested region: ${REGION})."
-            fi
-          fi
 
           service_account_id="github-terraform"
           service_account_email="${service_account_id}@${PROJECT_ID}.iam.gserviceaccount.com"
-          service_accounts="$(gcloud iam service-accounts list --project="$PROJECT_ID" --format='value(email)')"
-          service_account_exists=false
-          if printf '%s\n' "$service_accounts" | grep -Fxq "$service_account_email"; then
-            service_account_details="$(gcloud iam service-accounts describe "$service_account_email" \
-              --project="$PROJECT_ID" \
-              --format=json)"
-            if [[ "$(jq -r '.disabled // false' <<< "$service_account_details")" == "true" ]]; then
-              echo "::error::Service account ${service_account_email} is disabled; it was left unchanged."
-              exit 1
-            fi
-            service_account_exists=true
-            echo "Service account ${service_account_email} already exists and is enabled."
-          fi
 
-          if [[ "$bucket_exists" == false ]]; then
-            gcloud storage buckets create "gs://${state_bucket}" \
-              --project="$PROJECT_ID" \
-              --location="$REGION" \
-              --uniform-bucket-level-access \
-              --public-access-prevention
-          fi
+          gcloud storage buckets create "gs://${state_bucket}" \
+            --project="$PROJECT_ID" \
+            --location="$REGION" \
+            --uniform-bucket-level-access \
+            --public-access-prevention
           gcloud storage buckets update "gs://${state_bucket}" --versioning
 
-          if [[ "$service_account_exists" == false ]]; then
-            gcloud iam service-accounts create "$service_account_id" \
-              --project="$PROJECT_ID" \
-              --display-name="GitHub Terraform deployer"
-          fi
+          gcloud iam service-accounts create "$service_account_id" \
+            --project="$PROJECT_ID" \
+            --display-name="GitHub Terraform deployer"
           gcloud projects add-iam-policy-binding "$PROJECT_ID" \
             --member="serviceAccount:${service_account_email}" \
             --role="roles/storage.admin" \
@@ -222,11 +188,11 @@ jobs:
           public_access_prevention="$(jq -r '.iamConfiguration.publicAccessPrevention // "inherited"' /tmp/bootstrap-state-bucket.json)"
           versioning="$(jq -r '.versioning.enabled // false' /tmp/bootstrap-state-bucket.json)"
           if [[ "$uniform_access" != "true" || "$public_access_prevention" != "enforced" || "$versioning" != "true" ]]; then
-            echo "::error::State bucket gs://${STATE_BUCKET} does not have uniform access, public access prevention, and versioning configured."
+            echo "::error::State bucket gs://${STATE_BUCKET} has unexpected settings (uniform access: ${uniform_access}, public access prevention: ${public_access_prevention}, versioning: ${versioning})."
             exit 1
           fi
 
-          gcloud iam service-accounts describe "$SERVICE_ACCOUNT_EMAIL" --project="$PROJECT_ID" >/tmp/bootstrap-terraform-sa.json
+          gcloud iam service-accounts describe "$SERVICE_ACCOUNT_EMAIL" --project="$PROJECT_ID" --format=json >/tmp/bootstrap-terraform-sa.json
           terraform_sa_disabled="$(jq -r '.disabled // false' /tmp/bootstrap-terraform-sa.json)"
           if [[ "$terraform_sa_disabled" == "true" ]]; then
             echo "::error::Terraform service account $SERVICE_ACCOUNT_EMAIL is disabled."

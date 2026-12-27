@@ -68,7 +68,7 @@ jobs:
           set -euo pipefail
 
           state_bucket="${PROJECT_ID}-tfstate"
-          if ! gcloud storage buckets describe "gs://${state_bucket}" --project="$PROJECT_ID" >/tmp/tfstate-bucket.json; then
+          if ! gcloud storage buckets describe "gs://${state_bucket}" --project="$PROJECT_ID" --format=json >/tmp/tfstate-bucket.json; then
             echo "::error::State bucket gs://${state_bucket} does not exist or is not accessible by the Terraform service account. Run the bootstrap workflow on main first."
             exit 1
           fi

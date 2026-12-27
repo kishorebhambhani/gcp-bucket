@@ -204,6 +204,8 @@ Push [.github/workflows/bootstrap.yml](.github/workflows/bootstrap.yml) to `main
 
 ## Ready to Run
 
+Bootstrap creates the state bucket and Terraform service account unconditionally; it does not reuse or delete existing ones. Before dispatch, ensure `<project-id>-tfstate` and `github-terraform@<project-id>.iam.gserviceaccount.com` do not exist. If a previous run created either resource, remove it manually before retrying. Do not delete a bucket that contains Terraform state you need.
+
 Open **Actions > bootstrap**, select `main`, and provide only the workflow input:
 
 - **region:** state-bucket region, such as `europe-west2`
