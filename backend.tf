@@ -9,7 +9,6 @@ terraform {
   }
 
   backend "gcs" {
-    bucket = "project-git-bucket-demo-tfstate" # <-- your STATE_BUCKET
     prefix = "terraform/state"
   }
 }

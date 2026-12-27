@@ -2,7 +2,7 @@
 
 This repository uses Terraform to create a versioned Google Cloud Storage bucket with public access prevented. Both the main GitHub Actions pipeline and the manual bootstrap workflow authenticate using Workload Identity Federation, without stored service-account keys.
 
-> **Before the main Terraform pipeline can run:** use an existing GCP project with billing enabled, configure the restricted bootstrap identity, and run the manual [bootstrap workflow](.github/workflows/bootstrap.yml). Bootstrap creates the required APIs, the `<project-id>-tfstate` state bucket, and the `github-terraform` service account; Terraform creates the demo bucket later. After bootstrap, use its workflow summary to update the state bucket in [`backend.tf`](backend.tf) and configure the Terraform service-account Actions variable. The summary also prints the values the existing [`terraform.yml`](.github/workflows/terraform.yml) consumes; you do not need to edit that workflow. See the [setup and post-bootstrap checklist](pre-requisites.md).
+> **Before the main Terraform pipeline can run:** use an existing GCP project with billing enabled, configure the restricted bootstrap identity, and run the manual [bootstrap workflow](.github/workflows/bootstrap.yml). Bootstrap creates the required APIs, the `<project-id>-tfstate` state bucket, and the `github-terraform` service account; Terraform creates the demo bucket later. After bootstrap, configure the Terraform service-account Actions variable from its workflow summary. The Terraform workflow supplies the state bucket name to `terraform init` based on `GCP_PROJECT_ID`; no bucket edit in `backend.tf` is needed. See the [setup and post-bootstrap checklist](pre-requisites.md).
 
 The configuration creates:
 
@@ -89,16 +89,15 @@ region     = "europe-west2"
 
 ## Configure the Remote State Bucket
 
-The state bucket must already exist, because Terraform does not create it through this configuration. Create it as described in [pre-requisites.md, After Bootstrap](pre-requisites.md#after-bootstrap-configure-the-terraform-workflow), then set its exact name in `backend.tf`:
+The state bucket must already exist, because Terraform does not create it through this configuration. The [bootstrap workflow](.github/workflows/bootstrap.yml) creates `<project-id>-tfstate`. `backend.tf` uses a partial backend configuration:
 
 ```hcl
 backend "gcs" {
-  bucket = "<project-id>-tfstate"
   prefix = "terraform/state"
 }
 ```
 
-Backend blocks cannot use variables, so the name must be written out literally. A wrong or placeholder name makes `terraform init` fail with `bucket doesn't exist` (404).
+The GitHub Actions workflow passes `${GCP_PROJECT_ID}-tfstate` to `terraform init`. This avoids hardcoding a project-specific bucket name in the repository, but the bootstrap workflow still needs to run first to create the bucket.
 
 ## Usage
 
@@ -190,7 +189,7 @@ When dispatched, the workflow:
 6. Grants this repository's GitHub identity permission to impersonate the Terraform service account.
 7. Revalidates enabled APIs, state-bucket settings, service-account state, project IAM, and the Workload Identity binding before printing the Terraform configuration.
 
-The workflow summary prints the exact values used by the Terraform workflow. Update [backend.tf](backend.tf) with the state bucket and set the Terraform service-account Actions variable to the value shown. The project ID must match the workflow input; the shared WIF provider is already configured for bootstrap and is reused by Terraform.
+The workflow summary prints the exact values used by the Terraform workflow. Set the Terraform service-account Actions variable to the value shown. The project ID must match the workflow input; the shared WIF provider is already configured for bootstrap and is reused by Terraform. The Terraform workflow derives the backend bucket name from `GCP_PROJECT_ID`, so `backend.tf` does not need a project-specific bucket value.
 
 | Variable | Value |
 | --- | --- |
@@ -198,7 +197,7 @@ The workflow summary prints the exact values used by the Terraform workflow. Upd
 
 The workflow can be rerun. It creates missing resources and reapplies required IAM bindings. It stops rather than overwriting an existing state bucket with incompatible settings. The shared provider is created during the initial Cloud Shell setup and is not recreated by this workflow.
 
-Both pipelines fail closed. Bootstrap fails before authentication when required Actions variables are missing or malformed, and fails afterward if the project, billing, identities, or WIF configuration do not match the expected setup. Terraform fails before planning if its project, WIF provider, service account, or `backend.tf` bucket is missing or inconsistent; it also fails if the state bucket is inaccessible or lacks uniform access, public access prevention, or versioning.
+Both pipelines fail closed. Bootstrap fails before authentication when required Actions variables are missing or malformed, and fails afterward if the project, billing, identities, or WIF configuration do not match the expected setup. Terraform fails before planning if its project, WIF provider, or service account is missing or inconsistent; it also fails if the expected state bucket has not been created by bootstrap, is inaccessible, or lacks uniform access, public access prevention, or versioning.
 
 ### Configure the Terraform service account
 
@@ -267,7 +266,7 @@ The state file is named `default.tfstate`. A successful run ends with `Apply com
 | Checkout: `couldn't find remote ref` with a 64-character ID | Repository uses SHA-256, which GitHub does not support | Recreate it as SHA-1 |
 | Auth: `rejected by the attribute condition` | Provider condition does not match the running repository or has the wrong case | Update the condition and binding |
 | Auth: permission denied on `getAccessToken` | Missing binding, missing `id-token: write`, or required API disabled | Re-run the bootstrap workflow after correcting the configuration |
-| Init: `bucket doesn't exist` | Wrong or placeholder bucket name in `backend.tf` | Use the exact state bucket name |
+| State bucket missing or `terraform init` reports `bucket doesn't exist` | The bootstrap workflow has not created `<project-id>-tfstate`, or `GCP_PROJECT_ID` does not match the bootstrapped project | Run the bootstrap workflow on `main` and verify `GCP_PROJECT_ID` |
 | fmt exit code 3 | Files not formatted | Run `terraform fmt` and push |
 | No **Run workflow** button | Missing `workflow_dispatch:` or the workflow file is not on the default branch | Add it and push to `main` |
 | Cleanup: `iam.serviceAccounts.delete` denied | The active `gcloud` user lacks cleanup permissions; the bootstrap service account's roles do not transfer | Have a project administrator grant the temporary operator roles in [pre-requisites.md](pre-requisites.md#grant-the-operator-temporary-cleanup-permissions) |

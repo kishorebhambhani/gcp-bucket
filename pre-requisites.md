@@ -218,23 +218,22 @@ Bootstrap creates or enables:
 - The `<project-id>-tfstate` bucket, with versioning, uniform bucket-level access, and public access prevention.
 - The `github-terraform@<project-id>.iam.gserviceaccount.com` service account, its project storage role, and the binding that lets this GitHub repository impersonate it.
 
-The final **Print Terraform configuration** step shows the exact backend bucket and variable values used by the Terraform workflow. Configure these two places:
+The final **Print Terraform configuration** step shows the exact state bucket and variable values used by the Terraform workflow. Configure this repository setting:
 
-1. In [`backend.tf`](backend.tf), replace the current `bucket` value with the exact state bucket name from the summary (for example, `<project-id>-tfstate`). Keep the existing `prefix` unless you intend to change where Terraform state is stored.
-2. In the GitHub repository, open **Settings > Secrets and variables > Actions > Variables**. The shared WIF provider is already configured for bootstrap and is reused by Terraform. Verify the Terraform project ID matches the project supplied to bootstrap, then set or update `GCP_SERVICE_ACCOUNT` to the Terraform service account printed in the summary:
+1. In the GitHub repository, open **Settings > Secrets and variables > Actions > Variables**. The shared WIF provider is already configured for bootstrap and is reused by Terraform. Verify the Terraform project ID matches the project supplied to bootstrap, then set or update `GCP_SERVICE_ACCOUNT` to the Terraform service account printed in the summary:
 
    | Variable | Value |
    | --- | --- |
    | `GCP_SERVICE_ACCOUNT` | The Terraform service account from the summary |
 
-You do **not** need to edit [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml). It already reads `GCP_WIF_PROVIDER` and `GCP_SERVICE_ACCOUNT` for authentication and passes `GCP_PROJECT_ID` to Terraform as `TF_VAR_project_id`.
+You do **not** need to edit [`backend.tf`](backend.tf) or [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml). Terraform derives the state bucket name (`<project-id>-tfstate`) from `GCP_PROJECT_ID` when initializing the backend. The bucket itself must already have been created by bootstrap.
 
 Once configured, `terraform.yml` can initialize its remote state and authenticate to GCP. Its Terraform apply creates the `<project-id>-demo-bucket`. For the full workflow details, see [README.md](README.md#bootstrap-workflow).
 
 The pipelines are designed to stop when configuration is incomplete:
 
 - `bootstrap.yml` validates that `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, and `GCP_BOOTSTRAP_SERVICE_ACCOUNT` exist and match the bootstrap identities, then verifies project access, billing, the shared provider, the bootstrap service account, and the provisioned APIs, bucket, Terraform service account, and IAM bindings.
-- `terraform.yml` validates that `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, and `GCP_SERVICE_ACCOUNT` exist and match the bootstrap project; it also verifies that `backend.tf` names the `${GCP_PROJECT_ID}-tfstate` bucket and that the authenticated Terraform identity can access a bucket with the required access controls and versioning.
+- `terraform.yml` validates that `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, and `GCP_SERVICE_ACCOUNT` exist and match the bootstrap project; it also verifies that the authenticated Terraform identity can access the `${GCP_PROJECT_ID}-tfstate` bucket with the required access controls and versioning.
 - A missing variable, mismatched resource name, disabled identity, inaccessible project or bucket, or incompatible state-bucket setting causes the relevant workflow to fail rather than continuing to provision or apply resources.
 
 When you have finished the lab, follow the [GCP lab cleanup guide](cleanup.md) to remove the resources created during setup and by the workflows.
