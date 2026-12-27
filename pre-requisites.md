@@ -5,68 +5,76 @@ This document lists what must exist before you run [.github/workflows/bootstrap.
 ## Checklist
 
 - [ ] You have a Google account and can sign in to the GCP Console.
-- [ ] The target GCP project already exists and has billing enabled.
+- [ ] You have opened and authorized GCP Cloud Shell from the GCP Console.
+- [ ] A dedicated GCP project has been created or selected and has billing enabled.
 - [ ] You know the GCP project ID.
-- [ ] A project administrator has granted the active operator the temporary cleanup permissions listed below.
+- [ ] The student account is a project Owner and can delete the dedicated lab project.
+- [ ] The `GCP_PROJECT_ID` Actions variable is set.
 - [ ] A dedicated GitHub bootstrap service account exists in the project.
 - [ ] The bootstrap service account has the required GCP IAM roles.
 - [ ] One Workload Identity provider can impersonate the bootstrap service account only from the `bootstrap` workflow on `main`.
 - [ ] The `GCP_WIF_PROVIDER` and `GCP_BOOTSTRAP_SERVICE_ACCOUNT` Actions variables are set.
 - [ ] The repository is pushed to `main`, so the workflow can be dispatched.
 
+Follow the sections in this order: confirm account and project access, record the project ID and billing status, create the bootstrap identities and provider in Cloud Shell, configure GitHub Actions variables, and then dispatch the workflow.
+
 ## Google Account and GCP Access
 
-Sign in to the [Google Cloud Console](https://console.cloud.google.com/) with a Google account that can administer the existing project and grant the IAM roles needed for bootstrap. The account can be a personal Google Account or a Google Workspace account supplied by your organization.
+Sign in to the [Google Cloud Console](https://console.cloud.google.com/) with a Google account that can create or administer the dedicated lab project and grant the IAM roles needed for bootstrap. The account can be a personal Google Account or a Google Workspace account supplied by your organization.
+
+## Create or Select the GCP Project
+
+If the lab does not already provide a project, create a dedicated GCP project. In the Google Cloud Console:
+
+1. Open the project selector at the top of the Console.
+2. Select **New project**.
+3. Enter a project name and, if required, select the parent organization or folder.
+4. Create the project and wait for it to become active.
+
+If a project already exists, use it instead of creating another project.
+
+![Create or select a GCP project](image-1.png)
+
+For a new project, enter the project name and select the billing account and resource location shown by the Console:
+
+![Create a new GCP project with billing](image.png)
+
+After creating or selecting the project, link an enabled billing account to it. This step requires billing permission and can require administrator approval. The workflow does not create or link the project billing account.
 
 The target project must already exist and have a billing account linked. The workflow enables the Cloud Billing API and verifies billing status, but does not create the project or link a billing account. Organization-managed accounts may require administrator approval for project IAM changes.
 
-## Grant the Operator Temporary Cleanup Permissions
+## Command Environment
 
-The bootstrap service account's roles do not transfer to the Google account that runs `gcloud` or local Terraform. To ensure that the same operator can later destroy the Terraform bucket, remove IAM bindings, and delete the service accounts and Workload Identity resources, grant the active operator these temporary project roles:
+Run all `gcloud` commands in this document from **GCP Cloud Shell**. Before running any command, open [Google Cloud Shell](https://cloud.google.com/shell) from the Google Cloud Console and authorize it with the same Google account that has the required project access. Do not run these commands in a local terminal unless the document explicitly instructs you to configure local credentials.
 
-- `roles/storage.admin` — destroy the Terraform-managed bucket and delete the state bucket.
-- `roles/iam.serviceAccountAdmin` — remove service-account IAM policies and delete the service accounts.
-- `roles/iam.workloadIdentityPoolAdmin` — delete the Workload Identity provider and pool.
-- `roles/resourcemanager.projectIamAdmin` — remove the project-level role bindings.
-
-Have a project administrator grant the roles to the exact Google user who will perform cleanup. If that is your active Cloud Shell account, confirm its identity first:
+When a command uses the active account, confirm the active identity in Cloud Shell:
 
 ```bash
 gcloud auth list --filter="status:ACTIVE" --format="value(account)"
 ```
 
-Then run the following as a project IAM administrator, replacing the email with that account. First inspect and record which of these roles the user already has; do not remove those pre-existing roles later. Do not grant these roles to `github-bootstrap` expecting the operator to inherit them. Remove only roles newly granted for the lab after teardown, as described in [cleanup.md](cleanup.md#6-revoke-temporary-operator-cleanup-roles).
+## Get Project ID
+
+- In the Google Cloud Console, select the dedicated lab project.
+- Copy its **Project ID** (not the project name); this ID is used when dispatching the bootstrap workflow.
+
+![ProjectID](image-2.png)
+
+Add it to the GitHub repository as the `GCP_PROJECT_ID` Actions variable. The workflow will fail if this variable is missing or if it does not match the configured Workload Identity provider and bootstrap service account.
+
+Set the project ID once in Cloud Shell and reuse it throughout this guide:
 
 ```bash
 export PROJECT_ID="<project-id>"
-export OPERATOR_EMAIL="<active-gcloud-user-email>"
-
-gcloud projects get-iam-policy "$PROJECT_ID" \
-  --flatten="bindings[].members" \
-  --filter="bindings.members=user:${OPERATOR_EMAIL}" \
-  --format="table(bindings.role)"
-
-for ROLE in \
-  roles/storage.admin \
-  roles/iam.serviceAccountAdmin \
-  roles/iam.workloadIdentityPoolAdmin \
-  roles/resourcemanager.projectIamAdmin
-do
-  gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-    --member="user:${OPERATOR_EMAIL}" \
-    --role="$ROLE" \
-    --quiet
-done
+gcloud config set project "$PROJECT_ID"
 ```
-
-These are administrative permissions; keep them only as long as needed for this lab cleanup. The optional whole-project deletion path requires project-deletion permission as well and may be restricted by organization policy.
 
 ## GCP Project
 
-Use the existing project's ID when dispatching the bootstrap workflow. No manual API-enablement step is needed for Cloud Billing. The workflow enables the API before checking that billing is active:
+Use the dedicated lab project's ID for setup and for the workflow. Copying the ID into `PROJECT_ID` keeps the commands consistent. No manual API-enablement step is needed for Cloud Billing. The workflow enables the API before checking that billing is active:
 
 ```bash
-gcloud services enable cloudbilling.googleapis.com --project="<project-id>"
+gcloud services enable cloudbilling.googleapis.com --project="$PROJECT_ID"
 ```
 
 The bootstrap service account therefore needs the documented `roles/serviceusage.serviceUsageAdmin` role.
@@ -74,28 +82,20 @@ The bootstrap service account therefore needs the documented `roles/serviceusage
 Verify billing in GCP Cloud Shell:
 
 ```bash
-gcloud billing projects describe "<project-id>"
+gcloud billing projects describe "$PROJECT_ID"
 ```
 
 The result must contain `billingEnabled: true`.
-
-## Get Project ID
-
-- In the Google Cloud Console, select the existing project.
-- Copy its **Project ID** (not the project name); this ID is used when dispatching the bootstrap workflow.
-
-![ProjectID](image-2.png)
 
 ## Enable APIs and Create the Bootstrap Service Account
 
 The bootstrap workflow authenticates with Workload Identity Federation; it does not require a service-account key. Create a dedicated bootstrap service account and one Workload Identity pool/provider that both workflows can use. The Terraform service account remains separate and has fewer permissions.
 
-Open **Cloud Shell** from the GCP Console and authorize it. Set the target project and the GitHub repository's exact `owner/repo` name:
+Continue in the Cloud Shell session opened earlier. Set the target project and the GitHub repository's exact `owner/repo` name:
 
 ![alt text](image-3.png)
 
 ```bash
-export PROJECT_ID="<project-id>"
 export GITHUB_REPOSITORY="<owner/repo>"
 export BOOTSTRAP_SA="github-bootstrap@${PROJECT_ID}.iam.gserviceaccount.com"
 
@@ -190,8 +190,9 @@ echo "GCP_BOOTSTRAP_SERVICE_ACCOUNT=${BOOTSTRAP_SA}"
 
 ## Configure the GitHub Actions Variables
 
-Add the two printed values as **repository Actions variables** under **Settings > Secrets and variables > Actions > Variables**:
+Add all required project values as **repository Actions variables** under **Settings > Secrets and variables > Actions > Variables**:
 
+- `GCP_PROJECT_ID`: the dedicated lab project ID
 - `GCP_WIF_PROVIDER`
 - `GCP_BOOTSTRAP_SERVICE_ACCOUNT`
 
@@ -203,9 +204,8 @@ Push [.github/workflows/bootstrap.yml](.github/workflows/bootstrap.yml) to `main
 
 ## Ready to Run
 
-Open **Actions > bootstrap**, select `main`, and provide:
+Open **Actions > bootstrap**, select `main`, and provide only the workflow input:
 
-- **project_id:** existing GCP project ID
 - **region:** state-bucket region, such as `europe-west2`
 
 ## After Bootstrap: Configure the Terraform Workflow
@@ -236,4 +236,7 @@ The pipelines are designed to stop when configuration is incomplete:
 - `terraform.yml` validates that `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, and `GCP_SERVICE_ACCOUNT` exist and match the bootstrap project; it also verifies that the authenticated Terraform identity can access the `${GCP_PROJECT_ID}-tfstate` bucket with the required access controls and versioning.
 - A missing variable, mismatched resource name, disabled identity, inaccessible project or bucket, or incompatible state-bucket setting causes the relevant workflow to fail rather than continuing to provision or apply resources.
 
-When you have finished the lab, follow the [GCP lab cleanup guide](cleanup.md) to remove the resources created during setup and by the workflows.
+When you have finished the lab, follow the [GCP lab cleanup guide](cleanup.md).
+
+- If the project was created only for this lab and you will not reuse it, delete the project; individual resource cleanup is unnecessary.
+- If the project must remain, use the individual cleanup steps to remove the lab resources and then remove the repository Actions variables.

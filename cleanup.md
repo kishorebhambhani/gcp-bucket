@@ -1,135 +1,123 @@
 # GCP Lab Cleanup
 
-Use this guide when you have finished the lab and want to remove the resources it created. These commands assume the project was used only for this lab. If a resource or IAM role was already present or is shared with another workload, verify ownership before deleting it.
+This lab is designed to run in a dedicated GCP project. Finish the lab by deleting that project. Project deletion removes the lab's buckets, Terraform state, service accounts, Workload Identity pool and provider, APIs, and IAM bindings in one operation.
 
-Set the project and repository in Cloud Shell:
+Use this guide only for the dedicated lab project. Do not delete a shared project or a project that contains resources unrelated to the lab.
+
+## 1. Stop further workflow runs
+
+In the GitHub repository:
+
+1. Stop running or scheduled workflows.
+2. Open **Settings > Secrets and variables > Actions > Variables**.
+3. Delete these lab variables:
+   - `GCP_PROJECT_ID`
+   - `GCP_WIF_PROVIDER`
+   - `GCP_BOOTSTRAP_SERVICE_ACCOUNT`
+   - `GCP_SERVICE_ACCOUNT`
+
+Removing the variables prevents the workflows from being run or restarted with lab credentials after teardown.
+
+## 2. Confirm the project
+
+Open GCP Cloud Shell and verify the active account and project:
 
 ```bash
 export PROJECT_ID="<project-id>"
-export GITHUB_REPOSITORY="<owner/repo>"
-gcloud config set project "$PROJECT_ID"
-```
 
-Use the exact project ID and case-sensitive GitHub `owner/repo` value configured during setup. Confirm the active account and project before proceeding:
-
-```bash
 gcloud auth list --filter="status:ACTIVE" --format="value(account)"
-gcloud config get-value project
+gcloud config set project "$PROJECT_ID"
 gcloud projects describe "$PROJECT_ID" --format="value(projectId,projectNumber)"
 ```
 
-The IAM roles granted to `github-bootstrap` do not apply to this active `gcloud` account. Before cleanup, ensure the active account has the temporary cleanup roles described in [pre-requisites.md](pre-requisites.md#grant-the-operator-temporary-cleanup-permissions). Use Cloud Shell's user credentials for the `gcloud` commands and configure Application Default Credentials for local Terraform:
+Use the exact project ID. If this account did not create the project and is not a project Owner or administrator, ask the project administrator to perform deletion.
+
+## 3. Delete the dedicated lab project
+
+Run:
 
 ```bash
-gcloud auth application-default login
+gcloud projects delete "$PROJECT_ID"
 ```
 
-If you cannot grant these roles yourself, ask a project administrator to grant them to the exact active account. Keep them until teardown is complete.
+Confirm the project ID in the prompt. Google enters the project into a pending-deletion period before permanent deletion. The project, its resources, IAM bindings, and service accounts remain subject to recovery until final deletion; cancel project deletion if teardown was started unintentionally.
 
-## Remove Resources Individually
+No separate `terraform destroy`, state-bucket deletion, service-account deletion, Workload Identity deletion, or IAM-binding cleanup is required after project deletion.
 
-### 1. Stop further workflow runs
+The billing account is not deleted. Review any billing associated with the project and its resource usage before deleting it. API enablement and project configuration do not normally add standalone charges, but enabled services or resources can incur cost.
 
-Do not dispatch the bootstrap or Terraform workflow while cleaning up. If the repository will remain in use, keep it enabled and remove the Actions variables after teardown.
+## Optional: clean a project that must remain
 
-### 2. Destroy the Terraform-managed bucket
+Use this section only when the project is shared or must remain. Deleting it would remove unrelated resources.
 
-Destroy the demo bucket while the Terraform state bucket still exists. Run this from the repository with Terraform and Google Cloud credentials configured for the project:
+### Stop workflows and save existing IAM state
+
+Stop workflow runs and remove the GitHub Actions variables. If the project or resources may be shared, record existing IAM bindings before changing them:
+
+```bash
+gcloud projects get-iam-policy "$PROJECT_ID" \
+  --flatten="bindings[].members" \
+  --format="table(bindings.role,bindings.members)"
+```
+
+Do not remove an IAM binding that existed before this lab or is shared with another workload.
+
+### Destroy the Terraform-managed bucket
+
+From the repository, with Terraform and Google Cloud credentials configured:
 
 ```bash
 terraform destroy
 ```
 
-Review the plan and confirm before approving the destroy. The Terraform bucket has object versioning enabled and `force_destroy` set for this learning project, so Terraform can delete its objects and object versions. Do not use this setting for data that needs to be retained.
+Review the plan and confirm destruction. The learning bucket uses `force_destroy = true` so Terraform can remove its objects and object versions. Do not reuse that setting for data that must be retained.
 
-### 3. Delete the Terraform state bucket
+### Delete the Terraform state bucket
 
-Only do this after Terraform has finished destroying its managed resources. This permanently deletes the Terraform state and every object version in the bucket:
+Only after Terraform has removed its managed resources:
 
 ```bash
-set -euo pipefail
-
 gcloud storage rm --all-versions --recursive "gs://${PROJECT_ID}-tfstate"
 gcloud storage buckets delete "gs://${PROJECT_ID}-tfstate" --quiet
 ```
 
-### 4. Remove Workload Identity bindings, provider, and pool
+### Remove Workload Identity bindings
 
-Both workflows use `github-provider` in `github-pool`. Remove the service-account bindings, then the provider and pool:
+Determine the project number and repository:
 
 ```bash
-set -euo pipefail
-
+export GITHUB_REPOSITORY="<owner/repo>"
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+
 REPOSITORY_MEMBER="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/github-pool/attribute.repository/${GITHUB_REPOSITORY}"
 BOOTSTRAP_MEMBER="principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/github-pool/attribute.bootstrap_identity/bootstrap_workflow_dispatch_refs_heads_main"
-
-gcloud iam service-accounts describe "github-terraform@${PROJECT_ID}.iam.gserviceaccount.com" --project="$PROJECT_ID"
-gcloud iam service-accounts describe "github-bootstrap@${PROJECT_ID}.iam.gserviceaccount.com" --project="$PROJECT_ID"
-
-gcloud iam service-accounts get-iam-policy "github-terraform@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --project="$PROJECT_ID" \
-  --flatten="bindings[].members" \
-  --format="table(bindings.role,bindings.members,bindings.condition.expression)"
-
-gcloud iam service-accounts get-iam-policy "github-bootstrap@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --project="$PROJECT_ID" \
-  --flatten="bindings[].members" \
-  --format="table(bindings.role,bindings.members,bindings.condition.expression)"
-
-gcloud projects get-iam-policy "$PROJECT_ID" \
-  --flatten="bindings[].members" \
-  --filter="bindings.members:github-bootstrap@${PROJECT_ID}.iam.gserviceaccount.com OR bindings.members:github-terraform@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --format="table(bindings.role,bindings.members,bindings.condition.expression)"
-
-gcloud iam workload-identity-pools describe github-pool --location="global" --project="$PROJECT_ID"
-gcloud iam workload-identity-pools providers describe github-provider \
-  --location="global" \
-  --workload-identity-pool="github-pool" \
-  --project="$PROJECT_ID"
 ```
 
-Check the output before removing bindings. Confirm the project ID and project number, the exact service-account email, `roles/iam.workloadIdentityUser`, and the complete member string. `GITHUB_REPOSITORY` is case-sensitive: it must exactly match the GitHub `owner/repo` value used during setup. The Terraform member ends in `attribute.repository/<owner/repo>`; the bootstrap member ends in `attribute.bootstrap_identity/bootstrap_workflow_dispatch_refs_heads_main`. The setup creates these bindings without conditions. If a binding has a condition, inspect it and do not treat a failed unconditional removal as proof that it is absent.
-
-Use the following checks to remove only bindings that the policy confirms exist. A `get-iam-policy` failure is surfaced; only an empty exact role/member result is skipped.
+Remove only bindings added by this lab:
 
 ```bash
-set -euo pipefail
-
-remove_sa_binding_if_present() {
-  local service_account="$1" role="$2" member="$3" matches
-  matches="$(gcloud iam service-accounts get-iam-policy "$service_account" \
-    --project="$PROJECT_ID" \
-    --flatten="bindings[].members" \
-    --filter="bindings.role=${role} AND bindings.members=${member}" \
-    --format="value(bindings.members)")" || return 1
-  if [[ -n "$matches" ]]; then
-    gcloud iam service-accounts remove-iam-policy-binding "$service_account" \
-      --project="$PROJECT_ID" \
-      --role="$role" \
-      --member="$member" \
-      --condition=None \
-      --quiet
-  else
-    printf 'Confirmed absent; skipping service-account binding: %s %s %s\n' "$service_account" "$role" "$member"
-  fi
-}
-
-remove_sa_binding_if_present \
+gcloud iam service-accounts remove-iam-policy-binding \
   "github-terraform@${PROJECT_ID}.iam.gserviceaccount.com" \
-  "roles/iam.workloadIdentityUser" \
-  "$REPOSITORY_MEMBER"
-remove_sa_binding_if_present \
+  --project="$PROJECT_ID" \
+  --role="roles/iam.workloadIdentityUser" \
+  --member="$REPOSITORY_MEMBER" \
+  --quiet
+
+gcloud iam service-accounts remove-iam-policy-binding \
   "github-bootstrap@${PROJECT_ID}.iam.gserviceaccount.com" \
-  "roles/iam.workloadIdentityUser" \
-  "$BOOTSTRAP_MEMBER"
+  --project="$PROJECT_ID" \
+  --role="roles/iam.workloadIdentityUser" \
+  --member="$BOOTSTRAP_MEMBER" \
+  --quiet
 ```
 
-Delete the provider and pool only if the preceding `describe` commands confirmed they exist. Do not delete a pool used by any other provider or workload:
+If a binding is absent, verify the exact policy first rather than assuming the command succeeded.
+
+### Remove provider and pool
+
+Delete the provider and pool only if this lab created them and no other workload uses them:
 
 ```bash
-set -euo pipefail
-
 gcloud iam workload-identity-pools providers delete github-provider \
   --location="global" \
   --workload-identity-pool="github-pool" \
@@ -142,45 +130,29 @@ gcloud iam workload-identity-pools delete github-pool \
   --quiet
 ```
 
-Workload Identity pools are soft-deleted, not immediately hard-deleted. A deleted pool ID cannot be recreated during its recovery period. To rerun the setup in the same project, keep the pool and recreate only the provider; if you already deleted the pool, undelete it instead.
+Workload Identity pools can have a recovery period after deletion. Do not recreate the pool with the same ID while that recovery period applies.
 
-### 5. Remove project roles and service accounts
+### Remove project IAM bindings and service accounts
 
-The bootstrap service account was granted project roles during setup. The Terraform service account was granted `roles/storage.admin` by the bootstrap workflow. Remove those bindings only if they were added for this lab and are not shared:
+Remove only the bootstrap and Terraform service-account bindings created for this lab:
 
 ```bash
-set -euo pipefail
-
-remove_project_binding_if_present() {
-  local member="$1" role="$2" matches
-  matches="$(gcloud projects get-iam-policy "$PROJECT_ID" \
-    --flatten="bindings[].members" \
-    --filter="bindings.role=${role} AND bindings.members=${member}" \
-    --format="value(bindings.members)")" || return 1
-  if [[ -n "$matches" ]]; then
-    gcloud projects remove-iam-policy-binding "$PROJECT_ID" \
-      --member="$member" \
-      --role="$role" \
-      --condition=None \
-      --quiet
-  else
-    printf 'Confirmed absent; skipping project binding: %s %s\n' "$member" "$role"
-  fi
-}
-
 for ROLE in \
   roles/serviceusage.serviceUsageAdmin \
   roles/storage.admin \
   roles/iam.serviceAccountAdmin \
   roles/resourcemanager.projectIamAdmin
 do
-  remove_project_binding_if_present \
-    "serviceAccount:github-bootstrap@${PROJECT_ID}.iam.gserviceaccount.com" "$ROLE"
+  gcloud projects remove-iam-policy-binding "$PROJECT_ID" \
+    --member="serviceAccount:github-bootstrap@${PROJECT_ID}.iam.gserviceaccount.com" \
+    --role="$ROLE" \
+    --quiet
 done
 
-remove_project_binding_if_present \
-  "serviceAccount:github-terraform@${PROJECT_ID}.iam.gserviceaccount.com" \
-  "roles/storage.admin"
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:github-terraform@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/storage.admin" \
+  --quiet
 
 gcloud iam service-accounts delete \
   "github-terraform@${PROJECT_ID}.iam.gserviceaccount.com" \
@@ -193,50 +165,26 @@ gcloud iam service-accounts delete \
   --quiet
 ```
 
-The policy checks above skip only bindings confirmed absent. If a binding is present with an unexpected condition, the `--condition=None` removal fails visibly; review the policy and remove only the exact lab-created binding. Confirm a service account exists before deleting it. Deleting service accounts removes their own IAM policies.
+Confirm each binding and service account is lab-owned before removal.
 
-### 6. Revoke temporary operator cleanup roles
+### Remove manually granted operator roles
 
-If you added cleanup roles to your user for this lab, remove only the roles that were not already present before setup. Do not remove an existing or shared role binding. Set the exact user email that received the temporary roles:
+This step applies only if a project administrator separately granted cleanup roles to a different Google account. Skip it if the project Owner used the account for cleanup. Remove only roles that were newly granted for the lab:
 
 ```bash
-set -euo pipefail
-
 export OPERATOR_EMAIL="<active-gcloud-user-email>"
 
-OPERATOR_ROLES_ADDED=(
-  roles/storage.admin
-  roles/iam.serviceAccountAdmin
-  roles/iam.workloadIdentityPoolAdmin
+for ROLE in \
+  roles/storage.admin \
+  roles/iam.serviceAccountAdmin \
+  roles/iam.workloadIdentityPoolAdmin \
   roles/resourcemanager.projectIamAdmin
-)
-
-for ROLE in "${OPERATOR_ROLES_ADDED[@]}"; do
-  remove_project_binding_if_present "user:${OPERATOR_EMAIL}" "$ROLE"
+do
+  gcloud projects remove-iam-policy-binding "$PROJECT_ID" \
+    --member="user:${OPERATOR_EMAIL}" \
+    --role="$ROLE" \
+    --quiet
 done
 ```
 
-Before running this block, remove from `OPERATOR_ROLES_ADDED` any roles that were already present before the lab. Keep any role you need for other project work. This revocation is last because the project IAM permissions are needed to remove the other lab bindings.
-
-### 7. Remove GitHub Actions configuration
-
-In **Settings > Secrets and variables > Actions**, delete the variables created for this project:
-
-- `GCP_WIF_PROVIDER`
-- `GCP_BOOTSTRAP_SERVICE_ACCOUNT`
-- `GCP_PROJECT_ID`
-- `GCP_SERVICE_ACCOUNT`
-
-If you created any service-account keys separately, delete only the unused keys belonging to these lab service accounts. The documented setup uses Workload Identity Federation and does not create keys.
-
-## Optional: Delete a Dedicated Lab Project
-
-If this project was created solely for the lab and you want to remove everything in it, deleting the project is an alternative to the individual steps above. This is irreversible after Google's recovery period; confirm the project ID and ensure it contains no data or resources you need.
-
-```bash
-gcloud projects delete "$PROJECT_ID"
-```
-
-Project deletion enters a 30-day pending-deletion period. Billing-account configuration is separate and is not deleted by this command. If the project is shared, do not delete it; use the individual cleanup steps and leave shared APIs enabled as needed.
-
-Enabling APIs does not itself incur charges. Avoid disabling APIs in a shared project; disable them only if you know no remaining workload depends on them.
+Before running this block, remove any preexisting or shared role from the list.
