@@ -14,20 +14,20 @@ The configuration creates:
 - Labels for environment and Terraform ownership
 - A `bucket_url` Terraform output containing the bucket URL
 
-The Terraform workflow runs formatting, validation and planning for pull requests and pushes to `main`. It applies changes for pushes to `main` and for manual runs on any selected branch. The bootstrap workflow runs only when manually dispatched from `main`.
+The Terraform workflow runs formatting, validation and planning for pull requests. It has no standalone push trigger; pull-request updates still run the plan. After bootstrap has succeeded, start it manually to apply changes on the selected branch. The bootstrap workflow runs only when manually dispatched from `main`.
 
 ## Architecture and Flow
 
 ```mermaid
 flowchart LR
     subgraph CI["GitHub Actions"]
-        G["Pull request, push to main, or manual run"]
+        G["Pull request or manual run"]
         G --> H["Authenticate with WIF"]
         H --> I["terraform init"]
         I --> J["terraform fmt -check"]
         J --> K["terraform validate"]
         K --> L["terraform plan"]
-        L --> M{"Push to main or manual run on any branch?"}
+        L --> M{"Manual run?"}
         M -->|Yes| N["terraform apply"]
         M -->|No| O["Plan only"]
     end
@@ -104,9 +104,8 @@ The GitHub Actions workflow passes `${GCP_PROJECT_ID}-tfstate` to `terraform ini
 ### Run through the pipeline (recommended)
 
 1. Complete the bootstrap and configuration steps in [pre-requisites.md](pre-requisites.md).
-2. Push your change to a branch and open a pull request into `main`. The workflow runs `init`, `fmt`, `validate` and `plan` so you can review the plan.
-3. Merge to `main`. The workflow runs again and applies the plan.
-4. To run it without a new commit, open **Actions**, select **terraform** in the left sidebar, click **Run workflow**, and choose the branch to run (manual runs apply from the selected branch; `workflow_dispatch:` must be present on the default branch).
+2. Open a pull request into `main`. The workflow runs `init`, `fmt`, `validate` and `plan` so you can review the plan.
+3. After bootstrap has succeeded and `GCP_SERVICE_ACCOUNT` is configured, open **Actions**, select **terraform** in the left sidebar, click **Run workflow**, and choose the branch to run. Manual runs apply the plan from the selected branch; `workflow_dispatch:` must be present on the default branch.
 
 Use a new commit rather than **Re-run jobs** when you have fixed code, because a re-run reuses the old commit.
 
@@ -220,8 +219,8 @@ The provider's attribute condition and the Terraform service account's `workload
 ### Workflow requirements
 
 - `permissions` must include `id-token: write` (required to obtain the OIDC token) and `contents: read`.
-- Triggers: `pull_request` and `push` on `main`, plus `workflow_dispatch` for manual runs.
-- The apply step runs on pushes to `main` and on manual runs from any selected branch.
+- Triggers: `pull_request` on `main` and `workflow_dispatch` for manual runs. There is no standalone `push` trigger.
+- The apply step runs only on manual runs from the selected branch.
 
 ### Workflow behavior
 
@@ -231,9 +230,9 @@ The provider's attribute condition and the Terraform service account's `workload
 4. Checks Terraform formatting (`terraform fmt -check`).
 5. Validates the Terraform configuration.
 6. Creates a Terraform plan.
-7. Applies the plan for a push to `main` or a manual run on any selected branch.
+7. Applies the plan only for a manual run on the selected branch.
 
-Pull requests and pushes to branches other than `main` produce a plan but do not apply changes. A manual run applies the plan for the selected branch.
+Pull requests produce a plan but do not apply changes. Updates to a pull request trigger that plan through `pull_request`; pushes without a pull request do not trigger Terraform. A manual run applies the plan for the selected branch; run it only after the bootstrap workflow has completed successfully.
 
 ## Verify the Result
 
