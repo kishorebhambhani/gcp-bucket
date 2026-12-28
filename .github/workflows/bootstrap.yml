@@ -21,6 +21,7 @@ jobs:
   bootstrap:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: production
     steps:
       - uses: actions/checkout@v4
 
@@ -165,9 +166,26 @@ jobs:
               --project="$PROJECT_ID" \
               --display-name="GitHub Terraform deployer"
           fi
+          # Custom project role: bucket management only. No object access at project level.
+          role_id="terraformBucketManager"
+          role_permissions="storage.buckets.create,storage.buckets.get,storage.buckets.list,storage.buckets.update,storage.buckets.delete"
+          if gcloud iam roles describe "$role_id" --project="$PROJECT_ID" >/dev/null 2>&1; then
+            gcloud iam roles update "$role_id" --project="$PROJECT_ID" \
+              --permissions="$role_permissions" --quiet
+          else
+            gcloud iam roles create "$role_id" --project="$PROJECT_ID" \
+              --title="Terraform bucket manager" --stage=GA \
+              --permissions="$role_permissions" --quiet
+          fi
           gcloud projects add-iam-policy-binding "$PROJECT_ID" \
             --member="serviceAccount:${service_account_email}" \
-            --role="roles/storage.admin" \
+            --role="projects/${PROJECT_ID}/roles/${role_id}" \
+            --quiet
+
+          # Object access is granted on the state bucket only, not project-wide.
+          gcloud storage buckets add-iam-policy-binding "gs://${state_bucket}" \
+            --member="serviceAccount:${service_account_email}" \
+            --role="roles/storage.objectAdmin" \
             --quiet
 
           gcloud iam service-accounts add-iam-policy-binding "$service_account_email" \
@@ -218,9 +236,22 @@ jobs:
             exit 1
           fi
 
+          member="serviceAccount:${SERVICE_ACCOUNT_EMAIL}"
+          terraform_role="projects/${PROJECT_ID}/roles/terraformBucketManager"
+
           project_bindings="$(gcloud projects get-iam-policy "$PROJECT_ID" --format=json)"
-          if ! jq -e --arg member "serviceAccount:${SERVICE_ACCOUNT_EMAIL}" '.bindings[]? | select(.role == "roles/storage.admin") | (.members // []) | index($member)' <<< "$project_bindings" >/dev/null; then
-            echo "::error::Terraform service account $SERVICE_ACCOUNT_EMAIL is missing roles/storage.admin."
+          if ! jq -e --arg member "$member" --arg role "$terraform_role" '.bindings[]? | select(.role == $role) | (.members // []) | index($member)' <<< "$project_bindings" >/dev/null; then
+            echo "::error::Terraform service account $SERVICE_ACCOUNT_EMAIL is missing the $terraform_role role."
+            exit 1
+          fi
+          if jq -e --arg member "$member" '.bindings[]? | select(.role == "roles/storage.admin") | (.members // []) | index($member)' <<< "$project_bindings" >/dev/null; then
+            echo "::error::Terraform service account $SERVICE_ACCOUNT_EMAIL still has roles/storage.admin at project level. Remove it (see README: Upgrade an Existing Setup)."
+            exit 1
+          fi
+
+          state_iam="$(gcloud storage buckets get-iam-policy "gs://${STATE_BUCKET}" --format=json)"
+          if ! jq -e --arg member "$member" '.bindings[]? | select(.role == "roles/storage.objectAdmin") | (.members // []) | index($member)' <<< "$state_iam" >/dev/null; then
+            echo "::error::Terraform service account $SERVICE_ACCOUNT_EMAIL is missing roles/storage.objectAdmin on gs://${STATE_BUCKET}."
             exit 1
           fi
 

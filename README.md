@@ -14,7 +14,7 @@ The configuration creates:
 - Labels for environment and Terraform ownership
 - A `bucket_url` Terraform output containing the bucket URL
 
-The Terraform workflow runs formatting, validation and planning for pull requests. It has no standalone push trigger; pull-request updates still run the plan. After bootstrap has succeeded, start it manually to apply changes on the selected branch. The bootstrap workflow runs only when manually dispatched from `main`.
+The Terraform workflow runs formatting, validation and planning for pull requests. It has no standalone push trigger; pull-request updates still run the plan. After bootstrap has succeeded, start it manually from `main` to apply changes. The bootstrap workflow runs only when manually dispatched from `main`.
 
 ## Architecture and Flow
 
@@ -105,7 +105,7 @@ The GitHub Actions workflow passes `${GCP_PROJECT_ID}-tfstate` to `terraform ini
 
 1. Complete the bootstrap and configuration steps in [pre-requisites.md](pre-requisites.md).
 2. Open a pull request into `main`. The workflow runs `init`, `fmt`, `validate` and `plan` so you can review the plan.
-3. After bootstrap has succeeded and `GCP_SERVICE_ACCOUNT` is configured, open **Actions**, select **terraform** in the left sidebar, click **Run workflow**, and choose the branch to run. Manual runs apply the plan from the selected branch; `workflow_dispatch:` must be present on the default branch.
+3. After bootstrap has succeeded and `GCP_SERVICE_ACCOUNT` is configured, open **Actions**, select **terraform** in the left sidebar, click **Run workflow**, and choose `main`. The `apply` job then waits for approval in the `production` environment. Apply runs only from `main`; `workflow_dispatch:` must be present on the default branch.
 
 Use a new commit rather than **Re-run jobs** when you have fixed code, because a re-run reuses the old commit.
 
@@ -155,7 +155,7 @@ The Terraform workflow authenticates to Google Cloud using Workload Identity Fed
 
 ### Bootstrap workflow
 
-The [.github/workflows/bootstrap.yml](.github/workflows/bootstrap.yml) workflow provisions the one-time GCP infrastructure used by the Terraform workflow. It is a `workflow_dispatch` workflow and must be run from `main`. Both workflows use the same Workload Identity pool and provider, but separate service accounts retain least-privilege access. A custom provider attribute and service-account binding restrict the powerful bootstrap account to the `bootstrap` workflow on `main`; pull requests can authenticate only as the lower-privilege Terraform account.
+The [.github/workflows/bootstrap.yml](.github/workflows/bootstrap.yml) workflow provisions the one-time GCP infrastructure used by the Terraform workflow. It is a `workflow_dispatch` workflow and must be run from `main`. The run pauses after dispatch and waits for approval in the production environment before it changes anything. Both workflows use the same Workload Identity pool and provider, but separate service accounts retain least-privilege access. A custom provider attribute and service-account binding restrict the powerful bootstrap account to the `bootstrap` workflow on `main`; pull requests can authenticate only as the lower-privilege Terraform account.
 
 Before dispatching it, complete [pre-requisites.md](pre-requisites.md), including the one-time Cloud Shell setup. The bootstrap identity needs:
 
@@ -184,7 +184,7 @@ When dispatched, the workflow:
 2. Verifies the project exists, enables the Cloud Billing API, and checks that billing is enabled.
 3. Enables Cloud Storage, IAM, IAM Credentials, STS, and Cloud Resource Manager APIs.
 4. Creates `${project_id}-tfstate` if needed and uses the Cloud Storage JSON API to apply and confirm uniform bucket-level access, public access prevention, and versioning.
-5. Creates the `github-terraform` service account if needed and grants it only the storage permissions needed by Terraform.
+5. Creates the `github-terraform` service account if needed. It grants a custom project role, `terraformBucketManager`, limited to bucket management, and `roles/storage.objectAdmin` on the state bucket only.
 6. Grants this repository's GitHub identity permission to impersonate the Terraform service account.
 7. Revalidates enabled APIs, state-bucket settings, service-account state, project IAM, and the Workload Identity binding before printing the Terraform configuration.
 
@@ -220,7 +220,7 @@ The provider's attribute condition and the Terraform service account's `workload
 
 - `permissions` must include `id-token: write` (required to obtain the OIDC token) and `contents: read`.
 - Triggers: `pull_request` on `main` and `workflow_dispatch` for manual runs. There is no standalone `push` trigger.
-- The apply step runs only on manual runs from the selected branch.
+- The apply job runs only for a manual run on `main`, and only after a reviewer approves the `production` environment.
 
 ### Workflow behavior
 
@@ -230,9 +230,9 @@ The provider's attribute condition and the Terraform service account's `workload
 4. Checks Terraform formatting (`terraform fmt -check`).
 5. Validates the Terraform configuration.
 6. Creates a Terraform plan.
-7. Applies the plan only for a manual run on the selected branch.
+7. Applies the plan only for a manual run on `main`, after approval in the `production` environment.
 
-Pull requests produce a plan but do not apply changes. Updates to a pull request trigger that plan through `pull_request`; pushes without a pull request do not trigger Terraform. A manual run applies the plan for the selected branch; run it only after the bootstrap workflow has completed successfully.
+Pull requests produce a plan but do not apply changes. Updates to a pull request trigger that plan through `pull_request`; pushes without a pull request do not trigger Terraform. A manual run on `main` applies the plan after approval; run it only after the bootstrap workflow has completed successfully.
 
 ## Verify the Result
 
@@ -272,6 +272,22 @@ The state file is named `default.tfstate`. A successful run ends with `Apply com
 | Cleanup: IAM policy binding not found | Project, service account, role, or case-sensitive repository member does not match the binding | Inspect the exact policy and member in [cleanup.md](cleanup.md); skip shared-project cleanup only after confirming the binding is absent |
 
 For cleanup-related IAM errors, use the cleanup entries above and the [GCP lab cleanup guide](cleanup.md).
+
+## Upgrade an Existing Setup
+
+Earlier versions of bootstrap granted the Terraform service account `roles/storage.admin` on the whole project. To move to the narrower setup:
+
+1. Create the GitHub environment `production` under **Settings > Environments**. Add yourself as a required reviewer and restrict deployment branches to `main`.
+2. In Cloud Shell, remove the old project-wide grant:
+
+   ```bash
+   gcloud projects remove-iam-policy-binding "$PROJECT_ID" \
+     --member="serviceAccount:github-terraform@${PROJECT_ID}.iam.gserviceaccount.com" \
+     --role="roles/storage.admin"
+   ```
+
+3. Run the bootstrap workflow from `main`. It creates the `terraformBucketManager` role and the state-bucket object grant, then validates both.
+4. Run the **terraform** workflow again to confirm the plan still succeeds with the narrower permissions.
 
 ## Cleanup
 

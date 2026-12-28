@@ -15,6 +15,7 @@ This document lists what must exist before you run [.github/workflows/bootstrap.
 - [ ] One Workload Identity provider can impersonate the bootstrap service account only from the `bootstrap` workflow on `main`.
 - [ ] The `GCP_WIF_PROVIDER` and `GCP_BOOTSTRAP_SERVICE_ACCOUNT` Actions variables are set.
 - [ ] The repository is pushed to `main`, so the workflow can be dispatched.
+- [ ] The production environment exists and has a required reviewer.
 
 Follow the sections in this order: confirm account and project access, record the project ID and billing status, create the bootstrap identities and provider in Cloud Shell, configure GitHub Actions variables, and then dispatch the workflow.
 
@@ -210,6 +211,8 @@ Open **Actions > bootstrap**, select `main`, and provide only the workflow input
 
 - **region:** state-bucket region, such as `europe-west2`
 
+After you dispatch the run, it waits in production for your approval. Approve it once you have checked the inputs.
+
 ## After Bootstrap: Configure the Terraform Workflow
 
 The bootstrap workflow prepares infrastructure for Terraform; it does **not** create the demo bucket. When bootstrap succeeds, its workflow summary reports the state bucket, Terraform service account, and Workload Identity provider.
@@ -218,7 +221,7 @@ Bootstrap creates or enables:
 
 - The Cloud Storage, IAM, IAM Credentials, STS, Cloud Resource Manager, and Cloud Billing APIs.
 - The `<project-id>-tfstate` bucket, with versioning, uniform bucket-level access, and public access prevention.
-- The `github-terraform@<project-id>.iam.gserviceaccount.com` service account, its project storage role, and the binding that lets this GitHub repository impersonate it.
+- The `github-terraform@<project-id>.iam.gserviceaccount.com` service account, its custom project role (bucket management only), object access on the state bucket, and the binding that lets this GitHub repository impersonate it.
 
 If a previous bootstrap attempt created the bucket or service account but failed validation, rerun the workflow after correcting the reported issue. The workflow reuses those resources, applies and confirms the required bucket settings through the Cloud Storage API, reapplies IAM bindings, and preserves existing bucket objects.
 
