@@ -163,6 +163,7 @@ Before dispatching it, complete [pre-requisites.md](pre-requisites.md), includin
 - `roles/storage.admin`
 - `roles/iam.serviceAccountAdmin`
 - `roles/resourcemanager.projectIamAdmin`
+- `roles/iam.roleAdmin`
 
 That setup creates the bootstrap service account, grants its roles, creates the shared WIF provider, and grants the `bootstrap` workflow on `main` permission to impersonate the bootstrap service account. Set these repository Actions variables to the values printed by the setup commands:
 

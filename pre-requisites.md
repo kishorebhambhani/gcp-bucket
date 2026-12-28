@@ -125,13 +125,15 @@ Grant the bootstrap service account these project roles:
 - `roles/storage.admin`
 - `roles/iam.serviceAccountAdmin`
 - `roles/resourcemanager.projectIamAdmin`
+- `roles/iam.roleAdmin`
 
 ```bash
 for ROLE in \
   roles/serviceusage.serviceUsageAdmin \
   roles/storage.admin \
   roles/iam.serviceAccountAdmin \
-  roles/resourcemanager.projectIamAdmin
+  roles/resourcemanager.projectIamAdmin \
+  roles/iam.roleAdmin
 do
   gcloud projects add-iam-policy-binding "$PROJECT_ID" \
     --member="serviceAccount:${BOOTSTRAP_SA}" \
