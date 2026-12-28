@@ -61,7 +61,9 @@ gcloud auth list --filter="status:ACTIVE" --format="value(account)"
 
 ![ProjectID](image-2.png)
 
-Add it to the GitHub repository as the `GCP_PROJECT_ID` Actions variable. The workflow will fail if this variable is missing or if it does not match the configured Workload Identity provider and bootstrap service account.
+Open Cloud Shell:
+
+![alt text](image-3.png)
 
 Set the project ID once in Cloud Shell and reuse it throughout this guide:
 
@@ -78,7 +80,7 @@ Use the dedicated lab project's ID for setup and for the workflow. Copying the I
 gcloud services enable cloudbilling.googleapis.com --project="$PROJECT_ID"
 ```
 
-The bootstrap service account therefore needs the documented `roles/serviceusage.serviceUsageAdmin` role.
+The bootstrap workflow runs this command as the bootstrap service account, so that account needs `roles/serviceusage.serviceUsageAdmin`.
 
 Verify billing in GCP Cloud Shell:
 
@@ -93,8 +95,6 @@ The result must contain `billingEnabled: true`.
 The bootstrap workflow authenticates with Workload Identity Federation; it does not require a service-account key. Create a dedicated bootstrap service account and one Workload Identity pool/provider that both workflows can use. The Terraform service account remains separate and has fewer permissions.
 
 Continue in the Cloud Shell session opened earlier. Set the target project and the GitHub repository's exact `owner/repo` name:
-
-![alt text](image-3.png)
 
 ```bash
 export GITHUB_REPOSITORY="<owner/repo>"
